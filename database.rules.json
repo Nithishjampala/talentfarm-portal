@@ -1,0 +1,14 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      ".read": "auth != null && auth.token.role === 'admin'",
+      "$uid": { ".read": "auth != null && (auth.token.role === 'admin' || auth.uid === $uid)", ".write": false }
+    },
+    "students": {
+      ".read": "auth != null && auth.token.role === 'admin'",
+      "$mappingKey": { ".read": "auth != null && (auth.token.role === 'admin' || ((auth.token.role === 'hod' || auth.token.role === 'faculty_coordinator') && auth.token.mappingKeys[$mappingKey] === true))", ".write": false }
+    }
+  }
+}
