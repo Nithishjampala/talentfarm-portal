@@ -278,6 +278,23 @@ export default function Admin() {
     }
   }
 
+  function downloadTemplate() {
+    const headers = [
+      "Student", "Email", "Roll No.", "ID", "College", "Course", "Branch",
+      "Section", "Year", "Semester", "Mobile", "Gender", "Cohort", "PS ID",
+      "PS Name", "Team", "Total Sessions", "Sessions Attended",
+      "Att % by Sessions", "Session Topic", "Session Type", "Status",
+      "Enrollment Date", "Feedback", "Rating", "Feedback Submitted Date",
+    ];
+
+    const worksheet = XLSX.utils.aoa_to_sheet([headers]);
+    worksheet["!cols"] = headers.map((header) => ({ wch: Math.max(16, header.length + 3) }));
+    worksheet["!autofilter"] = { ref: `A1:${XLSX.utils.encode_col(headers.length - 1)}1` };
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "TalentFarm Master Data");
+    XLSX.writeFile(workbook, "TalentFarm_Master_Data_Template.xlsx");
+  }
+
   async function upload() {
     if (!file) {
       setMsg("Choose an Excel file.");
@@ -521,11 +538,15 @@ export default function Admin() {
         <h2>1. Upload TalentFarm Master Excel</h2>
 
         <p className="muted">
-          Upload one .xlsx or .xls worksheet containing Student Details,
-          Attendance, Project Status and Feedback. Required columns:
-          Roll No, Student, College, Course and Year. Branch defaults
-          to General when blank.
+          Use only the TalentFarm Master Data Excel format. One worksheet
+          contains Student Details, Attendance, Project Status and Feedback.
+          Required columns: Student, Roll No., College, Course and Year.
+          Branch defaults to General when blank.
         </p>
+
+        <button className="btn secondary" type="button" onClick={downloadTemplate}>
+          Download TalentFarm Excel Template
+        </button>
 
         <input
           type="file"
@@ -533,9 +554,7 @@ export default function Admin() {
           onChange={(e) => setFile(e.target.files?.[0] || null)}
         />
 
-        {file && (
-          <p className="small">Selected file: {file.name}</p>
-        )}
+        {file && <p className="small">Selected file: {file.name}</p>}
 
         <button
           className="btn"

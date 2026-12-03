@@ -128,17 +128,37 @@ export default function Admin() {
     setUploading(true); setMsg("Validating TalentFarm Master Data format...");
     try {
       const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
-      const sheet = wb.Sheets["TalentFarm Master Data"] || wb.Sheets[wb.SheetNames[0]];
-      if (!sheet) throw new Error('Worksheet "TalentFarm Master Data" was not found.');
-      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "", raw: false });
-      if (!rawRows.length) throw new Error("TalentFarm Master Data sheet is empty.");
+      const sheet = wb.Sheets["TalentFarm Master Data"];
+      if (!sheet) throw new Error('Wrong Excel format. The first sheet must be named "TalentFarm Master Data".');
+
+      const officialHeaders = [
+        "Student", "Email", "Roll No.", "ID", "College", "Course", "Branch",
+        "Section", "Year", "Semester", "Mobile", "Gender", "Cohort", "PS ID",
+        "PS Name", "Team", "Total Sessions", "Sessions Attended",
+        "Att % by Sessions", "Session Topic", "Session Type", "Status",
+        "Enrollment Date", "Feedback", "Rating", "Feedback Submitted Date"
+      ];
+      const headerRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1, range: 0, blankrows: false, defval: ""
+      });
+      const actualHeaders = (headerRows[0] || []).map(v => cellText(v));
+      const sameHeaders = actualHeaders.length === officialHeaders.length &&
+        officialHeaders.every((heading, index) => actualHeaders[index] === heading);
+      if (!sameHeaders) {
+        throw new Error("Wrong Excel format. Use the official TalentFarm Master Data template with all 26 field titles in the same order. Do not rename, remove, reorder or add columns.");
+      }
+
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+        defval: "", raw: false, range: 0
+      }).filter(row => Object.values(row).some(value => cellText(value) !== ""));
+      if (!rawRows.length) throw new Error("TalentFarm Master Data sheet has no student records.");
 
       const headerMap = new Map<string, string>();
-      Object.keys(rawRows[0]).forEach(h => headerMap.set(normalizeHeader(h), h));
-      const required = ["Student", "Email", "Roll No.", "College", "Course", "Year"];
+      officialHeaders.forEach(h => headerMap.set(normalizeHeader(h), h));
+      const required = ["Student", "Roll No.", "College", "Course", "Year"];
       const missing = required.filter(h => !headerMap.has(normalizeHeader(h)));
       if (missing.length) {
-        throw new Error(`Wrong Excel format. Missing columns: ${missing.join(", ")}. Use the TalentFarm Master Data template.`);
+        throw new Error(`Wrong Excel format. Missing columns: ${missing.join(", ")}. Use the official TalentFarm Master Data template.`);
       }
       if (rawRows.length > 4000) throw new Error("Maximum 4,000 rows per upload.");
 
@@ -232,12 +252,12 @@ export default function Admin() {
       <section className="card">
         <h2>1. Upload TalentFarm Master Data Excel</h2>
         <p className="muted">
-          Upload only the official "TalentFarm Master Data" worksheet. This single sheet contains Student,
-          Attendance, Project Status and Feedback columns. Old student Excel formats are not accepted.
+          Upload only the official workbook. The "TalentFarm Master Data" sheet must contain all 26 field titles
+          in the exact same order as the downloaded template. Other Excel formats are rejected.
         </p>
         <p className="small">
-          Required headings: Student, Email, Roll No., College, Course, Year.
-          Optional headings must follow the downloaded template.
+          All 26 field titles must match the downloaded template exactly and remain in the same order.
+          Required fields: Student, Roll No., College, Course and Year. Email is optional.
         </p>
         <a className="btn secondary" href="/TalentFarm_Merged_Excel_Sample.xlsx" download>
           Download TalentFarm Master Data Template
@@ -276,12 +296,34 @@ export default function Admin() {
           style={{ width: "100%", margin: "14px 0", padding: 12, border: "1px solid #d1d5db", borderRadius: 8 }} />
         {editing !== null || form.recordId ? <form onSubmit={saveStudent} className="card" style={{ background: "#f8fafc", marginBottom: 18 }}>
           <h3>{editing ? "Edit Student" : "Add Student"}</h3>
+          <h4>Student Details</h4>
           <div className="formGrid">
-            {field("rollNo", "Roll Number", true)}{field("name", "Student Name", true)}
-            {field("email", "Email")}{field("mobile", "Mobile Number")}{field("gender", "Gender")}
+            {field("rollNo", "Roll No.", true)}{field("name", "Student", true)}
+            {field("email", "Email")}{field("studentId", "ID")}
             {field("college", "College", true)}{field("course", "Course", true)}
-            {field("branch", "Branch", true)}{field("year", "Year", true)}
-            {field("semester", "Semester")}{field("section", "Section")}{field("timestamp", "Timestamp")}
+            {field("branch", "Branch", true)}{field("section", "Section")}
+            {field("year", "Year", true)}{field("semester", "Semester")}
+            {field("mobile", "Mobile")}{field("gender", "Gender")}
+          </div>
+
+          <h4 style={{ marginTop: 20 }}>Cohort & Project Details</h4>
+          <div className="formGrid">
+            {field("cohort", "Cohort")}{field("psId", "PS ID")}
+            {field("psName", "PS Name")}{field("team", "Team")}
+            {field("projectStatus", "Status")}{field("enrollmentDate", "Enrollment Date")}
+          </div>
+
+          <h4 style={{ marginTop: 20 }}>Session & Attendance Details</h4>
+          <div className="formGrid">
+            {field("totalSessions", "Total Sessions")}{field("sessionsAttended", "Sessions Attended")}
+            {field("attendancePercentage", "Att % by Sessions")}{field("sessionTopic", "Session Topic")}
+            {field("sessionType", "Session Type")}
+          </div>
+
+          <h4 style={{ marginTop: 20 }}>Feedback Details</h4>
+          <div className="formGrid">
+            {field("feedback", "Feedback")}{field("feedbackRating", "Rating")}
+            {field("feedbackSubmittedDate", "Feedback Submitted Date")}
           </div>
           <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
             <button className="btn" type="submit" disabled={saving}>{saving ? "Saving..." : editing ? "Save Changes" : "Add Student"}</button>
@@ -290,16 +332,27 @@ export default function Admin() {
         </form> : null}
         <p className="small">Showing {visible.length} of {cleanStudents.length} students.</p>
         <div className="tablewrap"><table>
-          <thead><tr><th>Roll No</th><th>Name</th><th>Email</th><th>Mobile</th><th>College</th><th>Course</th><th>Branch</th><th>Year</th><th>Semester</th><th>Section</th><th>Actions</th></tr></thead>
+          <thead><tr>
+            <th>Roll No.</th><th>Student</th><th>Email</th><th>ID</th><th>Mobile</th>
+            <th>College</th><th>Course</th><th>Branch</th><th>Section</th><th>Year</th><th>Semester</th>
+            <th>Cohort</th><th>PS ID</th><th>PS Name</th><th>Team</th>
+            <th>Total Sessions</th><th>Sessions Attended</th><th>Att % by Sessions</th>
+            <th>Session Topic</th><th>Session Type</th><th>Status</th><th>Enrollment Date</th>
+            <th>Feedback</th><th>Rating</th><th>Feedback Submitted Date</th><th>Actions</th>
+          </tr></thead>
           <tbody>{visible.map((s, i) => <tr key={`${s.recordId}-${i}`}>
-            <td>{s.rollNo}</td><td>{s.name}</td><td>{s.email}</td><td>{s.mobile}</td>
+            <td>{s.rollNo}</td><td>{s.name}</td><td>{s.email}</td><td>{s.studentId}</td><td>{s.mobile}</td>
             <td>{s.college}</td><td>{s.course}</td><td>{s.branch || "General"}</td>
-            <td>{s.year}</td><td>{s.semester}</td><td>{s.section}</td>
+            <td>{s.section}</td><td>{s.year}</td><td>{s.semester}</td>
+            <td>{s.cohort}</td><td>{s.psId}</td><td>{s.psName}</td><td>{s.team}</td>
+            <td>{s.totalSessions}</td><td>{s.sessionsAttended}</td><td>{s.attendancePercentage}</td>
+            <td>{s.sessionTopic}</td><td>{s.sessionType}</td><td>{s.projectStatus}</td><td>{s.enrollmentDate}</td>
+            <td>{s.feedback}</td><td>{s.feedbackRating}</td><td>{s.feedbackSubmittedDate}</td>
             <td><div style={{ display: "flex", gap: 6 }}>
               <button className="btn secondary" onClick={() => startEdit(s)}>Edit</button>
               <button className="btn danger" onClick={() => deleteStudent(s)}>Delete</button>
             </div></td>
-          </tr>)}{visible.length === 0 && <tr><td colSpan={11}>No student records found.</td></tr>}</tbody>
+          </tr>)}{visible.length === 0 && <tr><td colSpan={26}>No student records found.</td></tr>}</tbody>
         </table></div>
       </section>
 

@@ -1,7 +1,6 @@
-
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { academicOptions, mappingKey, unique } from "@/lib/options";
+import { mappingKey } from "@/lib/options";
 
 export const runtime = "nodejs";
 
@@ -11,223 +10,96 @@ export async function POST(req: NextRequest) {
     const token = h.startsWith("Bearer ") ? h.slice(7) : "";
 
     if (!token) {
-      return NextResponse.json(
-        { error: "Please sign in again." },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const decoded = await adminAuth().verifyIdToken(token);
 
-    if (decoded.role) {
+    if (decoded.role !== "admin") {
       return NextResponse.json(
-        {
-          error:
-            "This account already has a portal role. Please sign in instead.",
-        },
+        { error: "Admin access required" },
         { status: 403 }
       );
     }
 
-    const b = await req.json();
+    const body = await req.json();
+    const rows = body.students;
 
-    const role = String(b.role || "");
-    const name = String(b.name || "").trim();
-    const email = String(decoded.email || "").trim().toLowerCase();
-
-    if (!name || !email) {
+    if (!Array.isArray(rows) || !rows.length) {
       return NextResponse.json(
-        { error: "Name and email are required." },
+        { error: "No student rows received." },
         { status: 400 }
       );
     }
 
-    if (!["hod", "faculty_coordinator", "other"].includes(role)) {
+    if (rows.length > 4000) {
       return NextResponse.json(
-        { error: "Select a valid role." },
+        { error: "Maximum 4,000 rows per upload." },
         { status: 400 }
       );
     }
 
-    let mappings: any[] = [];
+    const updates: Record<string, unknown> = {};
+    const timestamp = new Date().toISOString();
 
-    let profile: any = {
-      uid: decoded.uid,
-      role,
-      name,
-      email,
-      createdAt: new Date().toISOString(),
-    };
+    for (const s of rows) {
+      const recordId = String(s.recordId || "").trim();
 
-    if (role !== "other") {
-      const college = String(b.college || "").trim();
-      const course = String(b.course || "").trim();
-
-      if (!college || !course) {
-        return NextResponse.json(
-          { error: "Select college and course." },
-          { status: 400 }
-        );
+      if (!recordId) {
+        throw new Error("Each row needs a recordId.");
       }
 
-      if (role === "hod") {
-        const branch = String(b.branch || "").trim();
-
-        const matching = academicOptions.filter(
-          (o) =>
-            o.college === college &&
-            o.course === course &&
-            o.branch === branch
-        );
-
-        if (!matching.length) {
-          return NextResponse.json(
-            {
-              error:
-                "Selected branch is not available for this college and course.",
-            },
-            { status: 400 }
-          );
+      for (const field of ["college", "course", "year"]) {
+        if (!String(s[field] ?? "").trim()) {
+          throw new Error(`Student row is missing ${field}.`);
         }
-
-        mappings = matching.map((o) => ({ ...o }));
-
-        profile = {
-          ...profile,
-          college,
-          course,
-          branch,
-        };
-      } else {
-        const selections = Array.isArray(b.assignments)
-          ? b.assignments
-          : [];
-
-        if (!selections.length) {
-          return NextResponse.json(
-            { error: "Add at least one branch assignment." },
-            { status: 400 }
-          );
-        }
-
-        for (const a of selections) {
-          const branch = String(a.branch || "").trim();
-          const year = String(a.year || "").trim();
-          const semester = String(a.semester || "").trim();
-
-          if (!branch) {
-            return NextResponse.json(
-              { error: "Select branch for every assignment." },
-              { status: 400 }
-            );
-          }
-
-          if (!year) {
-            return NextResponse.json(
-              { error: "Select year for every assignment." },
-              { status: 400 }
-            );
-          }
-
-          const candidates = academicOptions.filter(
-            (o) =>
-              o.college === college &&
-              o.course === course &&
-              o.branch === branch &&
-              o.year === year &&
-              (!semester || o.semester === semester)
-          );
-
-          if (!candidates.length) {
-            return NextResponse.json(
-              {
-                error:
-                  "One of the selected academic combinations is not available.",
-              },
-              { status: 400 }
-            );
-          }
-
-          const availableSections = unique(
-            candidates.map((o) => o.section)
-          );
-
-          const chosen: string[] = Array.isArray(a.sections)
-            ? a.sections.map((section: unknown) => String(section))
-            : [];
-
-          if (availableSections.length) {
-            if (!chosen.length) {
-              return NextResponse.json(
-                {
-                  error:
-                    "Select at least one section for every assignment that has section options.",
-                },
-                { status: 400 }
-              );
-            }
-
-            const sections: string[] = chosen;
-
-            if (
-              sections.some(
-                (s: string) => !availableSections.includes(s)
-              )
-            ) {
-              return NextResponse.json(
-                { error: "Invalid section selection." },
-                { status: 400 }
-              );
-            }
-
-            for (const section of sections) {
-              const item = candidates.find(
-                (o) => o.section === section
-              );
-
-              if (item) {
-                mappings.push(item);
-              }
-            }
-          } else {
-            mappings.push(candidates[0]);
-          }
-        }
-
-        profile = {
-          ...profile,
-          college,
-          course,
-          assignments: selections,
-        };
       }
+
+      const key = mappingKey(s);
+
+      updates[`students/${key}/${recordId}`] = {
+        ...s,
+        recordId,
+        branch: String(s.branch || "General").trim(),
+        rollNo: String(s.rollNo || "").trim(),
+        name: String(s.name || "").trim(),
+        email: String(s.email || "").trim(),
+        studentId: String(s.studentId || "").trim(),
+
+        // Attendance
+        totalSessions: s.totalSessions ?? "",
+        sessionsAttended: s.sessionsAttended ?? "",
+        attendancePercentage: s.attendancePercentage ?? "",
+        sessionTopic: s.sessionTopic ?? "",
+        sessionType: s.sessionType ?? "",
+
+        // Project
+        cohort: s.cohort ?? "",
+        psId: s.psId ?? "",
+        psName: s.psName ?? "",
+        team: s.team ?? "",
+        projectStatus: s.projectStatus ?? "",
+        enrollmentDate: s.enrollmentDate ?? "",
+
+        // Feedback
+        feedback: s.feedback ?? "",
+        feedbackRating: s.feedbackRating ?? "",
+        feedbackSubmittedDate: s.feedbackSubmittedDate ?? "",
+
+        updatedAt: timestamp,
+      };
     }
 
-    const mappingKeys = [...new Set(mappings.map(mappingKey))];
-
-    profile.mappingKeys = mappingKeys;
-
-    const user = await adminAuth().getUser(decoded.uid);
-
-    await adminAuth().setCustomUserClaims(decoded.uid, {
-      ...(user.customClaims || {}),
-      role,
-      mappingKeys: Object.fromEntries(
-        mappingKeys.map((k) => [k, true])
-      ),
-    });
-
-    await adminDb()
-      .ref(`users/${decoded.uid}`)
-      .set(profile);
+    await adminDb().ref().update(updates);
 
     return NextResponse.json({
       ok: true,
-      role,
+      count: rows.length,
+      message: "Master data imported successfully.",
     });
   } catch (e: any) {
     return NextResponse.json(
-      { error: e.message || "Registration failed." },
+      { error: e.message || "Import failed" },
       { status: 400 }
     );
   }
