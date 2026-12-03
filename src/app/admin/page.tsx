@@ -241,7 +241,7 @@ export default function Admin() {
       <header className="top">
         <div><div className="brand">TalentFarm / Admin</div>
           <p className="muted">Manage student records and faculty registrations.</p></div>
-        <button className="btn secondary" onClick={() => signOut(auth)}>Logout</button>
+        <div className="row"><button className="btn secondary" onClick={() => router.push("/admin/management")}>Create Management Account</button><button className="btn secondary" onClick={() => signOut(auth)}>Logout</button></div>
       </header>
 
       <div className="grid">
