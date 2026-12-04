@@ -3,6 +3,7 @@
 import UniqueStudentsPanel from "@/components/UniqueStudentsPanel";
 
 import ReportsPanel from "@/components/ReportsPanel";
+import ReportsAnalyticsPanel from "@/components/ReportsAnalyticsPanel";
 
 
 import { useEffect, useState } from "react";
@@ -239,7 +240,8 @@ export default function FacultyDashboard() {
           {error || "Loading your workspace..."}
         </section>
       )}
-          <UniqueStudentsPanel />
+          <ReportsAnalyticsPanel />
+      <UniqueStudentsPanel />
       <ReportsPanel />
     </main>
   );

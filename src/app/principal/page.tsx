@@ -3,6 +3,7 @@
 import UniqueStudentsPanel from "@/components/UniqueStudentsPanel";
 
 import ReportsPanel from "@/components/ReportsPanel";
+import ReportsAnalyticsPanel from "@/components/ReportsAnalyticsPanel";
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
@@ -210,7 +211,8 @@ export default function PrincipalDashboard() {
       )}
 
       {error && <p className="error">{error}</p>}
-          <UniqueStudentsPanel />
+          <ReportsAnalyticsPanel />
+      <UniqueStudentsPanel />
       <ReportsPanel />
     </main>
   );
