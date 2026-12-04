@@ -4,6 +4,7 @@
 import UniqueStudentsPanel from "@/components/UniqueStudentsPanel";
 import ReportsPanel from "@/components/ReportsPanel";
 import ReportsAnalyticsPanel from "@/components/ReportsAnalyticsPanel";
+import TablePagination, { TABLE_PAGE_SIZE } from "@/components/TablePagination";
 
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, signOut } from "firebase/auth";
@@ -25,6 +26,8 @@ export default function FacultyCoordinatorDashboard() {
   const [year, setYear] = useState("all");
   const [section, setSection] = useState("all");
   const [search, setSearch] = useState("");
+  const [assignmentsPage, setAssignmentsPage] = useState(1);
+  const [studentsPage, setStudentsPage] = useState(1);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -161,6 +164,19 @@ export default function FacultyCoordinatorDashboard() {
     return matchesYear && matchesSection && matchesSearch;
   });
 
+  const paginatedAssignments = assignments.slice(
+    (assignmentsPage - 1) * TABLE_PAGE_SIZE,
+    assignmentsPage * TABLE_PAGE_SIZE
+  );
+  const paginatedStudents = filtered.slice(
+    (studentsPage - 1) * TABLE_PAGE_SIZE,
+    studentsPage * TABLE_PAGE_SIZE
+  );
+
+  useEffect(() => {
+    setStudentsPage(1);
+  }, [year, section, search]);
+
   async function handleLogout() {
     await signOut(auth);
     router.replace("/");
@@ -248,7 +264,7 @@ export default function FacultyCoordinatorDashboard() {
                 </thead>
 
                 <tbody>
-                  {assignments.map(
+                  {paginatedAssignments.map(
                     (assignment: any, index: number) => (
                       <tr key={index}>
                         <td>{assignment.branch || "—"}</td>
@@ -274,6 +290,7 @@ export default function FacultyCoordinatorDashboard() {
                 </tbody>
               </table>
             </div>
+            <TablePagination page={assignmentsPage} totalItems={assignments.length} onPageChange={setAssignmentsPage} />
           </section>
 
           <section className="card">
@@ -331,7 +348,7 @@ export default function FacultyCoordinatorDashboard() {
                 </thead>
 
                 <tbody>
-                  {filtered.map((student: any, index: number) => (
+                  {paginatedStudents.map((student: any, index: number) => (
                     <tr key={student.key || index}>
                       <td>{student.name || "—"}</td>
                       <td>{student.email || "—"}</td>
@@ -353,6 +370,7 @@ export default function FacultyCoordinatorDashboard() {
                 </tbody>
               </table>
             </div>
+            <TablePagination page={studentsPage} totalItems={filtered.length} onPageChange={setStudentsPage} />
           </section>
         </>
       ) : (

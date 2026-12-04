@@ -4,6 +4,7 @@ import UniqueStudentsPanel from "@/components/UniqueStudentsPanel";
 
 import ReportsPanel from "@/components/ReportsPanel";
 import ReportsAnalyticsPanel from "@/components/ReportsAnalyticsPanel";
+import TablePagination, { TABLE_PAGE_SIZE } from "@/components/TablePagination";
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
@@ -18,6 +19,7 @@ export default function PrincipalDashboard() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [year, setYear] = useState("all");
+  const [staffPage, setStaffPage] = useState(1);
 
   // Only these six years will appear in the dropdown.
   const years = ["1", "2", "3", "4", "5", "6"];
@@ -99,6 +101,12 @@ export default function PrincipalDashboard() {
     return matchesYear && matchesSearch;
   });
 
+  const paginatedStaff = staff.slice((staffPage - 1) * TABLE_PAGE_SIZE, staffPage * TABLE_PAGE_SIZE);
+
+  useEffect(() => {
+    setStaffPage(1);
+  }, [year, search]);
+
   async function logout() {
     await signOut(auth);
     router.replace("/");
@@ -177,7 +185,7 @@ export default function PrincipalDashboard() {
                 </thead>
 
                 <tbody>
-                  {staff.map((u, i) => (
+                  {paginatedStaff.map((u, i) => (
                     <tr key={u.uid || i}>
                       <td>{u.name}</td>
                       <td>{u.email}</td>
@@ -201,6 +209,7 @@ export default function PrincipalDashboard() {
                 </tbody>
               </table>
             </div>
+            <TablePagination page={staffPage} totalItems={staff.length} onPageChange={setStaffPage} />
           </section>
 
         </>

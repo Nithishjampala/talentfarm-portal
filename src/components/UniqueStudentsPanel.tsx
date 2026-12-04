@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { REPORT_CONFIG, type ReportType } from "@/lib/report-config";
+import TablePagination, { TABLE_PAGE_SIZE } from "@/components/TablePagination";
 
 type Student = {
   key: string; name: string; email: string; rollNo: string; college: string;
@@ -45,6 +46,7 @@ export default function UniqueStudentsPanel() {
   const [editingKey, setEditingKey] = useState("");
   const [form, setForm] = useState<FormStudent>(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [page, setPage] = useState(1);
 
   async function api(action: string, payload: any = {}) {
     const user = auth.currentUser;
@@ -99,6 +101,15 @@ export default function UniqueStudentsPanel() {
       .some(v => v.toLowerCase().includes(search.trim().toLowerCase())))
   ), [students, search, reportFilter]);
 
+  const paginatedStudents = filtered.slice(
+    (page - 1) * TABLE_PAGE_SIZE,
+    page * TABLE_PAGE_SIZE
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, reportFilter]);
+
   function startAdd() { setEditingKey(""); setForm(emptyForm()); setModal(true); }
   function startEdit(s: Student) { setEditingKey(s.key); setForm(normalizeStudent(s)); setModal(true); }
   async function save(e: FormEvent) {
@@ -141,9 +152,10 @@ export default function UniqueStudentsPanel() {
       <div className="tablewrap"><table><thead><tr>
         <th>S.No.</th><th>Student</th><th>Email</th><th>Roll No.</th><th>College</th><th>Course</th><th>Branch</th><th>Year</th><th>Semester</th><th>Section</th><th>Available in reports</th>{isAdmin && <th>Actions</th>}
       </tr></thead><tbody>
-        {filtered.map((s,i)=><tr key={s.key}><td>{i+1}</td><td>{s.name || "—"}</td><td>{s.email || "—"}</td><td>{s.rollNo || "—"}</td><td>{s.college || "—"}</td><td>{s.course || "—"}</td><td>{s.branch || "—"}</td><td>{s.year || "—"}</td><td>{s.semester || "—"}</td><td>{s.section || "—"}</td><td>{s.reports.join(", ")}</td>{isAdmin && <td><button className="btn secondary" onClick={()=>startEdit(s)}>Edit</button> <button className="btn secondary" onClick={()=>void remove(s)}>Delete</button></td>}</tr>)}
+        {paginatedStudents.map((s,i)=><tr key={s.key}><td>{(page - 1) * TABLE_PAGE_SIZE + i + 1}</td><td>{s.name || "—"}</td><td>{s.email || "—"}</td><td>{s.rollNo || "—"}</td><td>{s.college || "—"}</td><td>{s.course || "—"}</td><td>{s.branch || "—"}</td><td>{s.year || "—"}</td><td>{s.semester || "—"}</td><td>{s.section || "—"}</td><td>{s.reports.join(", ")}</td>{isAdmin && <td><button className="btn secondary" onClick={()=>startEdit(s)}>Edit</button> <button className="btn secondary" onClick={()=>void remove(s)}>Delete</button></td>}</tr>)}
         {!filtered.length && <tr><td colSpan={isAdmin ? 12 : 11}>No student records found in the uploaded reports.</td></tr>}
       </tbody></table></div>}
+    {!loading && <TablePagination page={page} totalItems={filtered.length} onPageChange={setPage} />}
     {modal && <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.55)",zIndex:1000,display:"grid",placeItems:"center",padding:16}}>
       <form className="card" onSubmit={save} style={{width:"min(760px,100%)",maxHeight:"90vh",overflowY:"auto",background:"var(--card,#fff)"}}>
         <h2>{editingKey ? "Edit Student" : "Add Student"}</h2>

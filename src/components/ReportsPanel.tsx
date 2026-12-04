@@ -5,6 +5,7 @@ import { useState } from "react";
 import { auth } from "@/lib/firebase";
 import { REPORT_CONFIG, type ReportType } from "@/lib/report-config";
 import * as XLSX from "xlsx";
+import TablePagination, { TABLE_PAGE_SIZE } from "@/components/TablePagination";
 
 type ReportRow = {
   id: string;
@@ -19,6 +20,7 @@ export default function ReportsPanel() {
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [page, setPage] = useState(1);
 
   async function loadReport() {
     const user = auth.currentUser;
@@ -31,6 +33,7 @@ export default function ReportsPanel() {
     setLoading(true);
     setError("");
     setRows([]);
+    setPage(1);
     setLoaded(false);
 
     try {
@@ -94,6 +97,7 @@ export default function ReportsPanel() {
   }
 
   const headers = REPORT_CONFIG[reportType].headers;
+  const paginatedRows = rows.slice((page - 1) * TABLE_PAGE_SIZE, page * TABLE_PAGE_SIZE);
 
   return (
     <section className="card">
@@ -135,6 +139,7 @@ export default function ReportsPanel() {
             onChange={(e) => {
               setReportType(e.target.value as ReportType);
               setRows([]);
+              setPage(1);
               setLoaded(false);
               setError("");
             }}
@@ -189,9 +194,9 @@ export default function ReportsPanel() {
                 </thead>
 
                 <tbody>
-                  {rows.map((row, index) => (
+                  {paginatedRows.map((row, index) => (
                     <tr key={row.id || index}>
-                      <td>{index + 1}</td>
+                      <td>{(page - 1) * TABLE_PAGE_SIZE + index + 1}</td>
 
                       {headers.map((header) => (
                         <td key={header}>
@@ -202,6 +207,7 @@ export default function ReportsPanel() {
                   ))}
                 </tbody>
               </table>
+              <TablePagination page={page} totalItems={rows.length} onPageChange={setPage} />
             </div>
           )}
         </>

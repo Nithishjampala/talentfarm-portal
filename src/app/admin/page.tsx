@@ -2,6 +2,7 @@
 
 import UniqueStudentsPanel from "@/components/UniqueStudentsPanel";
 import ReportsPanel from "@/components/ReportsPanel";
+import TablePagination, { TABLE_PAGE_SIZE } from "@/components/TablePagination";
 
 import { useEffect, useState, type FormEvent } from "react";
 import { onAuthStateChanged, signOut } from "firebase/auth";
@@ -93,6 +94,7 @@ export default function Admin() {
   const [ready, setReady] = useState(false);
   const [students, setStudents] = useState<Student[]>([]);
   const [staff, setStaff] = useState<any[]>([]);
+  const [staffPage, setStaffPage] = useState(1);
   const [file, setFile] = useState<File | null>(null);
   const [reportType, setReportType] =
     useState<ReportType>("attendance");
@@ -102,6 +104,13 @@ export default function Admin() {
   const [form, setForm] = useState<Student>(emptyStudent());
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [staffFormOpen, setStaffFormOpen] = useState(false);
+  const [editingStaffUid, setEditingStaffUid] = useState<string | null>(null);
+  const [staffSaving, setStaffSaving] = useState(false);
+  const [staffForm, setStaffForm] = useState({
+    name: "", email: "", password: "", role: "hod",
+    college: "", course: "", branch: "", assignmentsText: "",
+  });
 
   useEffect(() => {
     return onAuthStateChanged(auth, async (u) => {
@@ -158,6 +167,8 @@ export default function Admin() {
         ["hod", "faculty_coordinator", "other", "principal"].includes(x?.role)
       )
     );
+    setStaffPage(1);
+    setStaffPage(1);
   }
 
   async function callApi(action: string, payload: any) {
@@ -268,6 +279,80 @@ export default function Admin() {
       await load();
     } catch (e: any) {
       setMsg(e.message || "Unable to delete student.");
+    }
+  }
+
+  async function callStaffApi(action: "create" | "update" | "delete", payload: any) {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error("Please login again.");
+    const token = await currentUser.getIdToken();
+    const response = await fetch("/api/admin/staff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action, ...payload }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Staff operation failed.");
+    return data;
+  }
+
+  function startAddStaff() {
+    setEditingStaffUid(null);
+    setStaffForm({ name: "", email: "", password: "", role: "hod", college: "", course: "", branch: "", assignmentsText: "" });
+    setStaffFormOpen(true);
+    setMsg("");
+  }
+
+  function startEditStaff(person: any) {
+    setEditingStaffUid(String(person.uid));
+    const lines = Array.isArray(person.assignments)
+      ? person.assignments.map((a: any) => [a.branch || "", a.year || "", a.semester || "", Array.isArray(a.sections) ? a.sections.join(",") : ""].join(" | ")).join("\n")
+      : "";
+    setStaffForm({
+      name: String(person.name || ""), email: String(person.email || ""), password: "",
+      role: String(person.role || "hod"), college: String(person.college || ""),
+      course: String(person.course || ""), branch: String(person.branch || ""), assignmentsText: lines,
+    });
+    setStaffFormOpen(true);
+    setMsg("");
+  }
+
+  async function saveStaff(e: FormEvent) {
+    e.preventDefault();
+    setStaffSaving(true);
+    setMsg("");
+    try {
+      const assignments = staffForm.assignmentsText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+        const [branch = "", year = "", semester = "", sections = ""] = line.split("|").map((part) => part.trim());
+        return { branch, year, semester, sections: sections.split(",").map((part) => part.trim()).filter(Boolean) };
+      });
+      if (!staffForm.name.trim() || !staffForm.email.trim() || !staffForm.college.trim()) throw new Error("Name, email and college are required.");
+      if (!editingStaffUid && staffForm.password.length < 10) throw new Error("New staff password must contain at least 10 characters.");
+      if (staffForm.role === "hod" && (!staffForm.course.trim() || !staffForm.branch.trim())) throw new Error("For HOD, enter course and branch.");
+      if (staffForm.role === "faculty_coordinator" && (!staffForm.course.trim() || !assignments.length)) throw new Error("For Faculty Coordinator, enter course and at least one assignment.");
+      await callStaffApi(editingStaffUid ? "update" : "create", {
+        uid: editingStaffUid, name: staffForm.name.trim(), email: staffForm.email.trim(), password: staffForm.password,
+        role: staffForm.role, college: staffForm.college.trim(), course: staffForm.course.trim(), branch: staffForm.branch.trim(), assignments,
+      });
+      setMsg(editingStaffUid ? "Staff account updated successfully." : "Staff account created successfully.");
+      setStaffFormOpen(false);
+      setEditingStaffUid(null);
+      await load();
+    } catch (error: any) {
+      setMsg(error.message || "Unable to save staff account.");
+    } finally {
+      setStaffSaving(false);
+    }
+  }
+
+  async function deleteStaff(person: any) {
+    if (!window.confirm(`Delete ${person.role} account for ${person.name} (${person.email})? This removes the Firebase Authentication account and its profile.`)) return;
+    try {
+      await callStaffApi("delete", { uid: person.uid });
+      setMsg("Staff account deleted successfully.");
+      await load();
+    } catch (error: any) {
+      setMsg(error.message || "Unable to delete staff account.");
     }
   }
 
@@ -466,6 +551,11 @@ export default function Admin() {
     </label>
   );
 
+  const paginatedStaff = staff.slice(
+    (staffPage - 1) * TABLE_PAGE_SIZE,
+    staffPage * TABLE_PAGE_SIZE
+  );
+
   if (!ready) {
     return (
       <main className="shell">
@@ -592,8 +682,59 @@ export default function Admin() {
         <h2>2. Faculty & Staff Registrations</h2>
 
         <p className="muted">
-          HODs, Principals, Faculty Coordinators and Other staff accounts.
+          Add, edit or delete HOD, Principal and Faculty Coordinator accounts.
         </p>
+
+        <button className="btn" type="button" onClick={startAddStaff}>
+          + Add HOD / Principal / Faculty Coordinator
+        </button>
+
+        {staffFormOpen && (
+          <form className="card" onSubmit={saveStaff} style={{ marginTop: 16 }}>
+            <h3>{editingStaffUid ? "Edit Staff Account" : "Create Staff Account"}</h3>
+            <div className="grid">
+              <label className="field">Name *
+                <input required value={staffForm.name} onChange={(e) => setStaffForm((v) => ({ ...v, name: e.target.value }))} />
+              </label>
+              <label className="field">Email *
+                <input required type="email" value={staffForm.email} onChange={(e) => setStaffForm((v) => ({ ...v, email: e.target.value }))} />
+              </label>
+              <label className="field">{editingStaffUid ? "New Password (optional)" : "Password (minimum 10 characters) *"}
+                <input type="password" minLength={editingStaffUid ? undefined : 10} required={!editingStaffUid} value={staffForm.password} onChange={(e) => setStaffForm((v) => ({ ...v, password: e.target.value }))} />
+              </label>
+              <label className="field">Role *
+                <select value={staffForm.role} onChange={(e) => setStaffForm((v) => ({ ...v, role: e.target.value }))}>
+                  <option value="hod">HOD</option>
+                  <option value="principal">Principal</option>
+                  <option value="faculty_coordinator">Faculty Coordinator</option>
+                </select>
+              </label>
+              <label className="field">College *
+                <input required value={staffForm.college} onChange={(e) => setStaffForm((v) => ({ ...v, college: e.target.value }))} />
+              </label>
+              {staffForm.role !== "principal" && (
+                <label className="field">Course *
+                  <input required value={staffForm.course} onChange={(e) => setStaffForm((v) => ({ ...v, course: e.target.value }))} />
+                </label>
+              )}
+              {staffForm.role === "hod" && (
+                <label className="field">Branch *
+                  <input required value={staffForm.branch} onChange={(e) => setStaffForm((v) => ({ ...v, branch: e.target.value }))} />
+                </label>
+              )}
+            </div>
+            {staffForm.role === "faculty_coordinator" && (
+              <label className="field">Assignments * (one per line: Branch | Year | Semester | Sections comma-separated)
+                <textarea rows={4} required value={staffForm.assignmentsText} onChange={(e) => setStaffForm((v) => ({ ...v, assignmentsText: e.target.value }))} placeholder={"ECE | 2nd Year | 1st Semester | A,B\nCSE | 3rd Year | 2nd Semester | A"} />
+              </label>
+            )}
+            <p className="small">For Principal, only College is required. For HOD, provide Course and Branch. For Faculty Coordinator, add each academic assignment on a separate line.</p>
+            <div className="row">
+              <button className="btn" type="submit" disabled={staffSaving}>{staffSaving ? "Saving..." : editingStaffUid ? "Save Changes" : "Create Account"}</button>
+              <button className="btn secondary" type="button" onClick={() => setStaffFormOpen(false)}>Cancel</button>
+            </div>
+          </form>
+        )}
 
         <div className="tablewrap">
           <table>
@@ -605,11 +746,12 @@ export default function Admin() {
                 <th>College</th>
                 <th>Course</th>
                 <th>Branch / Assignments</th>
+                <th>Actions</th>
               </tr>
             </thead>
 
             <tbody>
-              {staff.map((h, i) => (
+              {paginatedStaff.map((h, i) => (
                 <tr key={i}>
                   <td>{h.name}</td>
                   <td>{h.email}</td>
@@ -625,17 +767,22 @@ export default function Admin() {
                   <td>{h.college || "—"}</td>
                   <td>{h.course || "—"}</td>
                   <td>
-                    {h.branch ||
-                      h.assignments
-                        ?.map((a: any) => a.branch)
-                        .join(", ") ||
-                      "—"}
+                    {h.branch || h.assignments?.map((a: any) => a.branch).join(", ") || "—"}
+                  </td>
+                  <td>
+                    {["hod", "principal", "faculty_coordinator"].includes(h.role) ? (
+                      <div className="row">
+                        <button className="btn secondary" type="button" onClick={() => startEditStaff(h)}>Edit</button>
+                        <button className="btn secondary" type="button" onClick={() => deleteStaff(h)}>Delete</button>
+                      </div>
+                    ) : "—"}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        <TablePagination page={staffPage} totalItems={staff.length} onPageChange={setStaffPage} />
       </section>
 
       {/* Student Records from all four uploaded reports */}

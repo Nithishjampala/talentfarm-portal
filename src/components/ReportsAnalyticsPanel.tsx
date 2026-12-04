@@ -71,12 +71,17 @@ function PieList({ title, items }: { title: string; items: { label: string; valu
   </section>;
 }
 
-export default function ReportsAnalyticsPanel() {
+export default function ReportsAnalyticsPanel({ collegeFilter = "all" }: { collegeFilter?: string }) {
   const [reports, setReports] = useState<Record<string, Row[]>>({});
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [year, setYear] = useState("all");
   const [branch, setBranch] = useState("all");
+
+  useEffect(() => {
+    setYear("all");
+    setBranch("all");
+  }, [collegeFilter]);
 
   useEffect(() => {
     let alive = true;
@@ -109,9 +114,14 @@ export default function ReportsAnalyticsPanel() {
   }, []);
 
   const allRows = Object.values(reports).flat();
-  const years = Array.from(new Set(allRows.map((r) => String(field(r, ["Year"]) ?? "").trim()).filter(Boolean))).sort();
-  const branches = Array.from(new Set(allRows.map((r) => String(field(r, ["Branch"]) ?? "").trim()).filter(Boolean))).sort();
+  const collegeRows = allRows.filter((r) =>
+    collegeFilter === "all" ||
+    String(field(r, ["College", "College Name"]) ?? "").trim() === collegeFilter
+  );
+  const years = Array.from(new Set(collegeRows.map((r) => String(field(r, ["Year"]) ?? "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const branches = Array.from(new Set(collegeRows.map((r) => String(field(r, ["Branch"]) ?? "").trim()).filter(Boolean))).sort();
   const scoped = (type: ReportType) => (reports[type] || []).filter((r) =>
+    (collegeFilter === "all" || String(field(r, ["College", "College Name"]) ?? "").trim() === collegeFilter) &&
     (year === "all" || String(field(r, ["Year"]) ?? "").trim() === year) &&
     (branch === "all" || String(field(r, ["Branch"]) ?? "").trim() === branch)
   );
