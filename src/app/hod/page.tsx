@@ -1,5 +1,9 @@
-
 "use client";
+
+import UniqueStudentsPanel from "@/components/UniqueStudentsPanel";
+
+import ReportsPanel from "@/components/ReportsPanel";
+
 
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, signOut } from "firebase/auth";
@@ -164,6 +168,7 @@ export default function FacultyDashboard() {
 
   return (
     <main className="shell">
+
       <header className="top">
         <div>
           <div className="brand">
@@ -228,149 +233,14 @@ export default function FacultyDashboard() {
             </div>
           </div>
 
-          <section className="card">
-            <div className="sectionHeading">
-              <div>
-                <h2>Student records</h2>
-
-                <p className="muted">
-                  Only records within your assigned academic
-                  mapping are shown.
-                </p>
-              </div>
-
-              <div className="filters">
-                <label>
-                  Year
-
-                  <select
-                    value={year}
-                    onChange={(e) => setYear(e.target.value)}
-                  >
-                    <option value="all">All years</option>
-
-                    {years.map((x) => (
-                      <option key={x} value={x}>
-                        {x}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label>
-                  Section
-
-                  <select
-                    value={section}
-                    onChange={(e) =>
-                      setSection(e.target.value)
-                    }
-                  >
-                    <option value="all">
-                      All sections
-                    </option>
-
-                    {sections.map((x) => (
-                      <option key={x} value={x}>
-                        {x}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <button
-                  className="btn secondary"
-                  onClick={() => {
-                    setYear("all");
-                    setSection("all");
-                    setSearch("");
-                  }}
-                >
-                  Clear
-                </button>
-              </div>
-            </div>
-
-            <input
-              type="search"
-              aria-label="Search student records"
-              placeholder="Search by roll number, name, email, mobile, college, course, branch, year, semester or section..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{
-                width: "100%",
-                margin: "8px 0 14px",
-                padding: 12,
-                border: "1px solid #cbd5e1",
-                borderRadius: 10,
-              }}
-            />
-
-            <p className="small">
-              Showing {filtered.length} of {students.length} students
-            </p>
-
-            <div className="tablewrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Timestamp</th>
-                    <th>Roll No</th>
-                    <th>Name</th>
-                    <th>Email</th>
-                    <th>Gender</th>
-                    <th>Mobile</th>
-                    <th>College</th>
-                    <th>Course</th>
-                    <th>Branch</th>
-                    <th>Year</th>
-                    <th>Semester</th>
-                    <th>Section</th>
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {filtered.map((s: any, i: number) => (
-                    <tr key={s.recordId || i}>
-                      <td>{s.timestamp}</td>
-                      <td>{s.rollNo}</td>
-                      <td>{s.name}</td>
-                      <td>{s.email}</td>
-                      <td>{s.gender}</td>
-                      <td>{s.mobile}</td>
-                      <td>{s.college}</td>
-                      <td>{s.course}</td>
-                      <td>{s.branch}</td>
-                      <td>{s.year}</td>
-                      <td>{s.semester}</td>
-                      <td>{s.section}</td>
-                    </tr>
-                  ))}
-
-                  {filtered.length === 0 && (
-                    <tr>
-                      <td colSpan={12}>
-                        No student records found.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {!students.length && (
-              <p className="muted">
-                No student records are available for your
-                assigned mapping yet.
-              </p>
-            )}
-          </section>
         </>
       ) : (
         <section className="card">
           {error || "Loading your workspace..."}
         </section>
       )}
+          <UniqueStudentsPanel />
+      <ReportsPanel />
     </main>
   );
 }

@@ -1,0 +1,21 @@
+TalentFarm - Unique Student Directory update
+
+Added:
+- src/components/UniqueStudentsPanel.tsx
+- Integrated Unique Student Directory into Admin, Management, Principal, HOD and Faculty Coordinator dashboards.
+- Reads only the four uploaded Excel report APIs: attendance, quiz, problem_submissions and live_feedback.
+- Merges duplicate rows by normalized email; uses Roll No. only when email is missing.
+- Displays individual student rows and the report names in which each student appears.
+- Does not read or modify the Firebase students master-data tree.
+
+Access:
+- Uses the existing /api/reports/data endpoint, so existing role/college/branch/assignment authorization remains in effect.
+- Problem Statement Submissions has no Branch column in the configured Excel schema, so the existing API may deny that report to HOD/Faculty Coordinator rather than expose unverified branch data.
+
+Setup:
+1. Extract this ZIP.
+2. Copy your own .env.local into the project root (not included).
+3. Run npm install, then npm run dev.
+
+Note:
+- Existing legacy student sections/counts from the master-data dashboards have not been deleted in this package; the new report-based unique directory is added alongside the existing dashboard content.

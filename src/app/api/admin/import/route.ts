@@ -1,116 +1,252 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth, adminDb } from "@/lib/firebase-admin";
-import { mappingKey } from "@/lib/options";
+import { REPORT_CONFIG, type ReportType } from "@/lib/report-config";
 
 export const runtime = "nodejs";
 
-export async function POST(req: NextRequest) {
-  try {
-    const h = req.headers.get("authorization") || "";
-    const token = h.startsWith("Bearer ") ? h.slice(7) : "";
+function normalizeHeader(value: unknown): string {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
 
-    if (!token) {
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+function isValidReportType(value: unknown): value is ReportType {
+  return (
+    typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(REPORT_CONFIG, value)
+  );
+}
+
+// Firebase does not allow these characters in object keys.
+// Use reversible Unicode replacements to preserve original Excel headers.
+function encodeFirebaseKey(key: string): string {
+  const replacements: Record<string, string> = {
+    ".": "\uFF0E",
+    "#": "\uFF03",
+    "$": "\uFF04",
+    "/": "\uFF0F",
+    "[": "\uFF3B",
+    "]": "\uFF3D"
+  };
+
+  return key.replace(/[.#$/\[\]]/g, (char) => replacements[char]);
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    // 1. Verify Firebase ID token
+    const authorization = request.headers.get("authorization");
+
+    if (!authorization?.startsWith("Bearer ")) {
       return NextResponse.json(
-        { error: "Unauthorized" },
+        { error: "Unauthorized. Please login again." },
         { status: 401 }
       );
     }
 
-    const decoded = await adminAuth().verifyIdToken(token);
+    const token = authorization.slice(7).trim();
 
-    if (decoded.role !== "admin") {
+    if (!token) {
       return NextResponse.json(
-        { error: "Admin access required" },
+        { error: "Missing authentication token." },
+        { status: 401 }
+      );
+    }
+
+    let decodedToken;
+
+    try {
+      decodedToken = await adminAuth().verifyIdToken(token);
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid or expired login session." },
+        { status: 401 }
+      );
+    }
+
+    // 2. Only admin can upload reports
+    if (decodedToken.role !== "admin") {
+      return NextResponse.json(
+        { error: "Access denied. Admin permission required." },
         { status: 403 }
       );
     }
 
-    const body = await req.json();
-    const rows = body.students;
+    // 3. Read request body
+    const body = await request.json();
+    const { reportType, headers, rows } = body ?? {};
 
-    if (!Array.isArray(rows) || !rows.length) {
+    if (!isValidReportType(reportType)) {
       return NextResponse.json(
-        { error: "No student rows received." },
+        { error: "Invalid report type selected." },
+        { status: 400 }
+      );
+    }
+
+    if (!Array.isArray(headers) || !Array.isArray(rows)) {
+      return NextResponse.json(
+        { error: "Invalid upload data. Headers and rows are required." },
+        { status: 400 }
+      );
+    }
+
+    const config = REPORT_CONFIG[reportType];
+
+    // 4. Validate exact Excel column format
+    const expectedHeaders = config.headers.map(normalizeHeader);
+    const uploadedHeaders = headers.map(normalizeHeader);
+
+    if (uploadedHeaders.length !== expectedHeaders.length) {
+      return NextResponse.json(
+        {
+          error:
+            `Invalid ${config.label} Excel format. ` +
+            `Expected exactly ${config.headers.length} columns.`
+        },
+        { status: 400 }
+      );
+    }
+
+    const duplicateHeaders =
+      new Set(uploadedHeaders).size !== uploadedHeaders.length;
+
+    if (duplicateHeaders) {
+      return NextResponse.json(
+        { error: "Duplicate column names found in the Excel file." },
+        { status: 400 }
+      );
+    }
+
+    const headersMatch = expectedHeaders.every(
+      (header, index) => header === uploadedHeaders[index]
+    );
+
+    if (!headersMatch) {
+      return NextResponse.json(
+        {
+          error:
+            `Incorrect column format for ${config.label}. ` +
+            "Please download and use the correct template."
+        },
+        { status: 400 }
+      );
+    }
+
+    // 5. Validate row count
+    if (rows.length === 0) {
+      return NextResponse.json(
+        { error: "Excel file contains no records." },
         { status: 400 }
       );
     }
 
     if (rows.length > 4000) {
       return NextResponse.json(
-        { error: "Maximum 4,000 rows per upload." },
+        { error: "Maximum 4,000 records are allowed per upload." },
         { status: 400 }
       );
     }
 
+    // 6. Validate required fields and normalize row values
+    const normalizedRows: Record<string, string>[] = [];
+
+    for (let index = 0; index < rows.length; index++) {
+      const originalRow = rows[index];
+
+      if (
+        !originalRow ||
+        typeof originalRow !== "object" ||
+        Array.isArray(originalRow)
+      ) {
+        return NextResponse.json(
+          { error: `Invalid data in Excel row ${index + 2}.` },
+          { status: 400 }
+        );
+      }
+
+      const row: Record<string, string> = {};
+
+      for (const header of config.headers) {
+        const matchingKey = Object.keys(originalRow).find(
+          (key) => normalizeHeader(key) === normalizeHeader(header)
+        );
+
+        row[header] = matchingKey
+          ? cellText(originalRow[matchingKey])
+          : "";
+      }
+
+      const missingFields = config.required.filter(
+        (field) => !row[field]
+      );
+
+      if (missingFields.length > 0) {
+        return NextResponse.json(
+          {
+            error:
+              `Excel row ${index + 2} is missing required value(s): ` +
+              `${missingFields.join(", ")}. No data was uploaded.`
+          },
+          { status: 400 }
+        );
+      }
+
+      normalizedRows.push(row);
+    }
+
+    // 7. Prepare Firebase records
+    // Keep reports separate from the students master database.
+    const database = adminDb();
+    const reportRef = database.ref(`reports/${reportType}`);
     const updates: Record<string, unknown> = {};
-    const timestamp = new Date().toISOString();
+    const uploadedAt = new Date().toISOString();
 
-    for (const s of rows) {
-      const recordId = String(s.recordId || "").trim();
+    for (const row of normalizedRows) {
+      const recordKey = reportRef.push().key;
 
-      if (!recordId) {
-        throw new Error("Each row needs a recordId.");
+      if (!recordKey) {
+        throw new Error("Unable to generate Firebase record key.");
       }
 
-      for (const field of ["rollNo", "name", "college", "course", "year"]) {
-        if (!String(s[field] ?? "").trim()) {
-          const label: Record<string, string> = {
-            rollNo: "Roll No.", name: "Student", college: "College",
-            course: "Course", year: "Year"
-          };
-          throw new Error(`Student row is missing ${label[field] || field}.`);
-        }
-      }
+      // Encode Excel headers only for Firebase storage.
+      const firebaseSafeRow = Object.fromEntries(
+        Object.entries(row).map(([key, value]) => [
+          encodeFirebaseKey(key),
+          value
+        ])
+      );
 
-      const key = mappingKey(s);
-
-      updates[`students/${key}/${recordId}`] = {
-        ...s,
-
-        recordId,
-        branch: String(s.branch || "General").trim(),
-
-        // Student details
-        rollNo: String(s.rollNo || "").trim(),
-        name: String(s.name || "").trim(),
-        email: String(s.email || "").trim(),
-        studentId: String(s.studentId || "").trim(),
-
-        // Attendance details
-        totalSessions: s.totalSessions ?? "",
-        sessionsAttended: s.sessionsAttended ?? "",
-        attendancePercentage: s.attendancePercentage ?? "",
-        sessionTopic: s.sessionTopic ?? "",
-        sessionType: s.sessionType ?? "",
-
-        // Project details
-        cohort: s.cohort ?? "",
-        psId: s.psId ?? "",
-        psName: s.psName ?? "",
-        team: s.team ?? "",
-        projectStatus: s.projectStatus ?? "",
-        enrollmentDate: s.enrollmentDate ?? "",
-
-        // Feedback details
-        feedback: s.feedback ?? "",
-        feedbackRating: s.feedbackRating ?? "",
-        feedbackSubmittedDate: s.feedbackSubmittedDate ?? "",
-
-        updatedAt: timestamp,
+      updates[recordKey] = {
+        ...firebaseSafeRow,
+        reportType,
+        uploadedAt,
+        uploadedBy: decodedToken.uid
       };
     }
 
-    await adminDb().ref().update(updates);
+    // 8. Save all records together
+    await reportRef.update(updates);
 
     return NextResponse.json({
-      ok: true,
-      count: rows.length,
-      message: "Master data imported successfully.",
+      success: true,
+      message: `${config.label} uploaded successfully.`,
+      reportType,
+      count: normalizedRows.length
     });
-  } catch (e: any) {
+
+  } catch (error) {
+    console.error("Report import error:", error);
+
     return NextResponse.json(
-      { error: e.message || "Import failed" },
-      { status: 400 }
+      { error: "Unable to import report. Please check the server logs." },
+      { status: 500 }
     );
   }
 }

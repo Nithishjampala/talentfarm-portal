@@ -1,0 +1,18 @@
+TalentFarm dashboard duplicate Student Records fix
+
+Changes:
+- Removed the legacy/master-student table section from Management dashboard.
+- Removed the legacy college student table section from Principal dashboard.
+- Removed the legacy mapped student table section from HOD dashboard.
+- Removed the legacy assigned student table section from Faculty Coordinator dashboard.
+- Kept the shared UniqueStudentsPanel as the single Student Information/Student Records section in each of the five dashboards.
+- Kept ReportsPanel once per dashboard, after the Student Information section.
+
+No Firebase data was deleted or modified.
+No .env.local or service-account private key is included.
+
+Run:
+  npm install
+  npm run dev
+
+Note: Build and live Firebase role-scoping were not verified in this environment. Test each role after applying your own .env.local and secure Realtime Database rules.
