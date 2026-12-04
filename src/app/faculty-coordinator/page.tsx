@@ -5,17 +5,11 @@ import UniqueStudentsPanel from "@/components/UniqueStudentsPanel";
 import ReportsPanel from "@/components/ReportsPanel";
 import ReportsAnalyticsPanel from "@/components/ReportsAnalyticsPanel";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { auth, db } from "@/lib/firebase";
 import { get, ref } from "firebase/database";
 import { useRouter } from "next/navigation";
-
-function isScientificRollNumber(rollNo: any): boolean {
-  return /^\s*[+-]?\d+(?:\.\d+)?e[+-]?\d+\s*$/i.test(
-    String(rollNo ?? "").trim()
-  );
-}
 
 type Assignment = {
   branch?: string;
@@ -25,13 +19,62 @@ type Assignment = {
   sections?: string[];
 };
 
+function isScientificRollNumber(rollNo: any): boolean {
+  return /^\s*[+-]?\d+(?:\.\d+)?e[+-]?\d+\s*$/i.test(
+    String(rollNo ?? "").trim()
+  );
+}
+
+function normalize(value: any): string {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function matchesAssignment(
+  student: any,
+  assignment: Assignment
+): boolean {
+  const branchMatch =
+    !assignment.branch ||
+    normalize(student.branch) === normalize(assignment.branch);
+
+  const yearMatch =
+    !assignment.year ||
+    normalize(student.year) === normalize(assignment.year);
+
+  const semesterMatch =
+    !assignment.semester ||
+    normalize(student.semester) === normalize(assignment.semester);
+
+  const selectedSections = Array.isArray(assignment.sections)
+    ? assignment.sections
+    : assignment.section
+      ? [assignment.section]
+      : [];
+
+  const sectionMatch =
+    selectedSections.length === 0 ||
+    selectedSections.some(
+      (item) => normalize(item) === normalize(student.section)
+    );
+
+  return (
+    branchMatch &&
+    yearMatch &&
+    semesterMatch &&
+    sectionMatch
+  );
+}
+
 export default function FacultyCoordinatorDashboard() {
   const router = useRouter();
 
   const [profile, setProfile] = useState<any>(null);
   const [students, setStudents] = useState<any[]>([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
   const [year, setYear] = useState("all");
+  const [semester, setSemester] = useState("all");
   const [section, setSection] = useState("all");
   const [search, setSearch] = useState("");
 
@@ -43,6 +86,9 @@ export default function FacultyCoordinatorDashboard() {
       }
 
       try {
+        setLoading(true);
+        setError("");
+
         const token = await user.getIdTokenResult(true);
 
         if (token.claims.role !== "faculty_coordinator") {
@@ -56,6 +102,7 @@ export default function FacultyCoordinatorDashboard() {
 
         if (!profileSnapshot.exists()) {
           setError("Faculty Coordinator profile not found.");
+          setLoading(false);
           return;
         }
 
@@ -67,6 +114,7 @@ export default function FacultyCoordinatorDashboard() {
 
         if (!keys.length) {
           setStudents([]);
+          setLoading(false);
           return;
         }
 
@@ -83,18 +131,32 @@ export default function FacultyCoordinatorDashboard() {
         const uniqueRows = new Map<string, any>();
 
         allRecords.forEach((student: any) => {
-          uniqueRows.set(
-            String(
-              student.recordId ||
-                `${student.rollNo}-${student.name}-${student.branch}-${student.section}`
-            ),
-            student
+          const recordKey = String(
+            student.recordId ||
+              `${student.rollNo}-${student.name}-${student.branch}-${student.section}`
           );
+
+          uniqueRows.set(recordKey, student);
         });
 
+        const assignments: Assignment[] = Array.isArray(data.assignments)
+          ? data.assignments
+          : [];
+
+        // Keep only records matching saved coordinator assignments.
         const visible = [...uniqueRows.values()].filter(
-          (student: any) =>
-            !isScientificRollNumber(student.rollNo)
+          (student: any) => {
+            if (isScientificRollNumber(student.rollNo)) {
+              return false;
+            }
+
+            return (
+              assignments.length > 0 &&
+              assignments.some((assignment) =>
+                matchesAssignment(student, assignment)
+              )
+            );
+          }
         );
 
         setStudents(visible);
@@ -102,45 +164,92 @@ export default function FacultyCoordinatorDashboard() {
         setError(
           err.message || "Unable to load assigned student records."
         );
+      } finally {
+        setLoading(false);
       }
     });
 
     return () => unsubscribe();
   }, [router]);
 
-  // Student data filters
-  const years: string[] = [
-    ...new Set<string>(
-      students
-        .map((student: any) => String(student.year || "").trim())
-        .filter((value: string) => Boolean(value))
-    ),
-  ].sort((a, b) =>
-    a.localeCompare(b, undefined, { numeric: true })
-  );
-
-  const sections: string[] = [
-    ...new Set<string>(
-      students
-        .map((student: any) => String(student.section || "").trim())
-        .filter((value: string) => Boolean(value))
-    ),
-  ].sort((a, b) =>
-    a.localeCompare(b, undefined, { numeric: true })
-  );
-
-  // Assignments from saved Faculty Coordinator profile
   const assignments: Assignment[] = Array.isArray(profile?.assignments)
     ? profile.assignments
     : [];
 
+  // Academic options based on assigned student records.
+  const years: string[] = useMemo(
+    () =>
+      [
+        ...new Set<string>(
+          students
+            .map((student: any) => String(student.year || "").trim())
+            .filter(Boolean)
+        ),
+      ].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true })
+      ),
+    [students]
+  );
+
+  const semesters: string[] = useMemo(
+    () =>
+      [
+        ...new Set<string>(
+          students
+            .map((student: any) => String(student.semester || "").trim())
+            .filter(Boolean)
+        ),
+      ].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true })
+      ),
+    [students]
+  );
+
+  // Sections explicitly assigned to this coordinator.
+  const assignedSections: string[] = useMemo(
+    () =>
+      [
+        ...new Set<string>(
+          assignments
+            .flatMap((assignment) =>
+              Array.isArray(assignment.sections)
+                ? assignment.sections
+                : assignment.section
+                  ? [assignment.section]
+                  : []
+            )
+            .map((value) => String(value).trim())
+            .filter(Boolean)
+        ),
+      ].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true })
+      ),
+    [profile]
+  );
+
+  // Show assigned sections; if assignments have no section restriction,
+  // derive the options from the assigned student records.
+  const sections: string[] = useMemo(() => {
+    if (assignedSections.length > 0) {
+      return assignedSections;
+    }
+
+    return [
+      ...new Set<string>(
+        students
+          .map((student: any) => String(student.section || "").trim())
+          .filter(Boolean)
+      ),
+    ].sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true })
+    );
+  }, [assignedSections, students]);
+
   const assignedYears: string[] = [
     ...new Set<string>(
       assignments
-        .map((assignment) =>
-          String(assignment.year ?? "").trim()
-        )
-        .filter((value) => Boolean(value))
+        .map((assignment) => String(assignment.year ?? "").trim())
+        .filter(Boolean)
     ),
   ].sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true })
@@ -149,24 +258,26 @@ export default function FacultyCoordinatorDashboard() {
   const assignedBranches: string[] = [
     ...new Set<string>(
       assignments
-        .map((assignment) =>
-          String(assignment.branch ?? "").trim()
-        )
-        .filter((value) => Boolean(value))
+        .map((assignment) => String(assignment.branch ?? "").trim())
+        .filter(Boolean)
     ),
   ].sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true })
   );
 
-  // Filter students
+  // Combined Year + Semester + Section + Search filters.
   const filtered = students.filter((student: any) => {
     const matchesYear =
       year === "all" ||
-      String(student.year || "") === year;
+      normalize(student.year) === normalize(year);
+
+    const matchesSemester =
+      semester === "all" ||
+      normalize(student.semester) === normalize(semester);
 
     const matchesSection =
       section === "all" ||
-      String(student.section || "") === section;
+      normalize(student.section) === normalize(section);
 
     const searchText = search.trim().toLowerCase();
 
@@ -189,12 +300,24 @@ export default function FacultyCoordinatorDashboard() {
           .includes(searchText)
       );
 
-    return matchesYear && matchesSection && matchesSearch;
+    return (
+      matchesYear &&
+      matchesSemester &&
+      matchesSection &&
+      matchesSearch
+    );
   });
 
   async function handleLogout() {
     await signOut(auth);
     router.replace("/");
+  }
+
+  function resetFilters() {
+    setYear("all");
+    setSemester("all");
+    setSection("all");
+    setSearch("");
   }
 
   return (
@@ -204,6 +327,7 @@ export default function FacultyCoordinatorDashboard() {
           <div className="brand">
             TalentFarm / Faculty Coordinator
           </div>
+
           <p className="muted">
             Assigned academic workspace
           </p>
@@ -218,7 +342,11 @@ export default function FacultyCoordinatorDashboard() {
         </button>
       </header>
 
-      {profile ? (
+      {loading ? (
+        <section className="card">
+          Loading your Faculty Coordinator workspace...
+        </section>
+      ) : profile ? (
         <>
           <section className="card welcomeCard">
             <div>
@@ -244,30 +372,23 @@ export default function FacultyCoordinatorDashboard() {
 
           <div className="grid">
             <section className="card">
-              <div className="muted">
-                Assigned Students
-              </div>
-              <div className="stat">
-                {students.length}
-              </div>
+              <div className="muted">Assigned Students</div>
+              <div className="stat">{students.length}</div>
             </section>
 
             <section className="card">
-              <div className="muted">
-                Assigned Branches
-              </div>
-              <div className="stat">
-                {assignedBranches.length}
-              </div>
+              <div className="muted">Assigned Branches</div>
+              <div className="stat">{assignedBranches.length}</div>
             </section>
 
             <section className="card">
-              <div className="muted">
-                Assigned Years
-              </div>
-              <div className="stat">
-                {assignedYears.length}
-              </div>
+              <div className="muted">Assigned Years</div>
+              <div className="stat">{assignedYears.length}</div>
+            </section>
+
+            <section className="card">
+              <div className="muted">Assigned Sections</div>
+              <div className="stat">{assignedSections.length}</div>
             </section>
           </div>
 
@@ -290,36 +411,23 @@ export default function FacultyCoordinatorDashboard() {
                 </thead>
 
                 <tbody>
-                  {assignments.map(
-                    (assignment, index) => (
-                      <tr key={index}>
-                        <td>
-                          {assignment.branch || "—"}
-                        </td>
-
-                        <td>
-                          {assignment.year || "—"}
-                        </td>
-
-                        <td>
-                          {assignment.semester || "All"}
-                        </td>
-
-                        <td>
-                          {Array.isArray(assignment.sections) &&
-                          assignment.sections.length
-                            ? assignment.sections.join(", ")
-                            : assignment.section || "All available"}
-                        </td>
-                      </tr>
-                    )
-                  )}
+                  {assignments.map((assignment, index) => (
+                    <tr key={index}>
+                      <td>{assignment.branch || "—"}</td>
+                      <td>{assignment.year || "—"}</td>
+                      <td>{assignment.semester || "All"}</td>
+                      <td>
+                        {Array.isArray(assignment.sections) &&
+                        assignment.sections.length
+                          ? assignment.sections.join(", ")
+                          : assignment.section || "All available"}
+                      </td>
+                    </tr>
+                  ))}
 
                   {!assignments.length && (
                     <tr>
-                      <td colSpan={4}>
-                        No assignments found.
-                      </td>
+                      <td colSpan={4}>No assignments found.</td>
                     </tr>
                   )}
                 </tbody>
@@ -345,14 +453,27 @@ export default function FacultyCoordinatorDashboard() {
               </select>
 
               <select
+                value={semester}
+                onChange={(e) => setSemester(e.target.value)}
+              >
+                <option value="all">All Semesters</option>
+
+                {semesters.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+
+              <select
                 value={section}
                 onChange={(e) => setSection(e.target.value)}
               >
-                <option value="all">All Sections</option>
+                <option value="all">All Assigned Sections</option>
 
                 {sections.map((item) => (
                   <option key={item} value={item}>
-                    {item}
+                    Section {item}
                   </option>
                 ))}
               </select>
@@ -363,6 +484,14 @@ export default function FacultyCoordinatorDashboard() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
+
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={resetFilters}
+              >
+                Reset Filters
+              </button>
             </div>
 
             <p className="muted">
@@ -405,7 +534,7 @@ export default function FacultyCoordinatorDashboard() {
                   {!filtered.length && (
                     <tr>
                       <td colSpan={7}>
-                        No student records found.
+                        No student records found for these filters.
                       </td>
                     </tr>
                   )}
@@ -416,7 +545,7 @@ export default function FacultyCoordinatorDashboard() {
         </>
       ) : (
         <section className="card">
-          {error || "Loading your Faculty Coordinator workspace..."}
+          {error || "Faculty Coordinator profile not found."}
         </section>
       )}
 
