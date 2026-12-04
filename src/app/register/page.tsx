@@ -13,21 +13,19 @@ import { academicOptions, unique } from "@/lib/options";
 
 type Assignment = {
   branch: string;
-  year: string;
+  years: string[];
   semester: string;
   sections: string[];
 };
 
 const blankAssignment = (): Assignment => ({
   branch: "",
-  year: "",
+  years: [],
   semester: "",
   sections: [],
 });
 
-const sortValues = (values: string[]) =>
-  [...new Set(values.map((v) => String(v ?? "").trim()).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+const DEFAULT_SECTIONS = ["A", "B", "C"];
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -39,20 +37,22 @@ export default function RegisterPage() {
   const [college, setCollege] = useState("");
   const [course, setCourse] = useState("");
   const [branch, setBranch] = useState("");
+
   const [assignments, setAssignments] = useState<Assignment[]>([
     blankAssignment(),
   ]);
+
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
   const colleges = useMemo(
-    () => sortValues(academicOptions.map((x) => x.college)),
+    () => unique(academicOptions.map((x) => x.college)),
     []
   );
 
   const courses = useMemo(
     () =>
-      sortValues(
+      unique(
         academicOptions
           .filter((x) => x.college === college)
           .map((x) => x.course)
@@ -62,54 +62,64 @@ export default function RegisterPage() {
 
   const branches = useMemo(
     () =>
-      sortValues(
+      unique(
         academicOptions
           .filter(
-            (x) => x.college === college && x.course === course
+            (x) =>
+              x.college === college &&
+              x.course === course
           )
           .map((x) => x.branch)
       ),
     [college, course]
   );
 
-  // Academic records for one selected assignment.
-  // Blank branch values are supported; no fake "General" branch is added.
   const optionsFor = (a: Assignment) =>
     academicOptions.filter(
       (x) =>
         x.college === college &&
         x.course === course &&
-        String(x.branch ?? "").trim() === a.branch
+        x.branch === (a.branch || "General")
     );
 
   const yearsFor = (a: Assignment) =>
-    sortValues(optionsFor(a).map((x) => x.year));
+    unique(optionsFor(a).map((x) => x.year));
 
   const semestersFor = (a: Assignment) => {
-    if (!a.year) return [];
+    if (!a.years.length) return [];
 
-    return sortValues(
-      optionsFor(a)
-        .filter((x) => String(x.year) === a.year)
-        .map((x) => x.semester)
+    const available = unique(
+      optionsFor(a).map((x) => x.semester)
+    );
+
+    return available.filter((semester) =>
+      a.years.every((year) =>
+        optionsFor(a).some(
+          (x) =>
+            x.year === year &&
+            x.semester === semester
+        )
+      )
     );
   };
 
-  // Sections are derived from the exact college, course, branch,
-  // year and semester combination selected by the coordinator.
-  const sectionsFor = (a: Assignment) => {
-    if (!a.year || !a.semester) return [];
-
-    return sortValues(
+  // If sections are missing in academicOptions,
+  // show A, B and C instead of hiding the section field.
+  const sectionsFor = (a: Assignment): string[] => {
+    const available = unique(
       optionsFor(a)
         .filter(
           (x) =>
-            String(x.year) === a.year &&
-            String(x.semester) === a.semester &&
-            String(x.section ?? "").trim() !== ""
+            a.years.includes(x.year) &&
+            (!a.semester || x.semester === a.semester)
         )
-        .map((x) => String(x.section).trim())
+        .map((x) => String(x.section || "").trim())
+        .filter(Boolean)
     );
+
+    return available.length
+      ? available
+      : DEFAULT_SECTIONS;
   };
 
   const patchAssignment = (
@@ -117,28 +127,34 @@ export default function RegisterPage() {
     patch: Partial<Assignment>
   ) => {
     setAssignments((old) =>
-      old.map((item, i) =>
-        i === index ? { ...item, ...patch } : item
+      old.map((a, n) =>
+        n === index ? { ...a, ...patch } : a
       )
     );
   };
 
   function toggleSection(
     index: number,
-    sectionName: string,
+    section: string,
     checked: boolean
   ) {
-    const current = assignments[index].sections;
+    setAssignments((old) =>
+      old.map((a, n) => {
+        if (n !== index) return a;
 
-    patchAssignment(index, {
-      sections: checked
-        ? [...new Set([...current, sectionName])]
-        : current.filter((item) => item !== sectionName),
-    });
+        return {
+          ...a,
+          sections: checked
+            ? [...new Set([...a.sections, section])]
+            : a.sections.filter((s) => s !== section),
+        };
+      })
+    );
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
     if (busy) return;
 
     setBusy(true);
@@ -152,11 +168,13 @@ export default function RegisterPage() {
       }
 
       if (!email.trim()) {
-        throw new Error("Enter your email address.");
+        throw new Error("Enter your email.");
       }
 
       if (password.length < 8) {
-        throw new Error("Password must contain at least 8 characters.");
+        throw new Error(
+          "Password must contain at least 8 characters."
+        );
       }
 
       if (role !== "other" && !college) {
@@ -164,65 +182,57 @@ export default function RegisterPage() {
       }
 
       if (
-        (role === "hod" || role === "faculty_coordinator") &&
+        (role === "hod" ||
+          role === "faculty_coordinator") &&
         !course
       ) {
         throw new Error("Select your course.");
       }
 
-      if (role === "hod" && branches.length > 0 && !branch) {
+      if (
+        role === "hod" &&
+        branches.length > 0 &&
+        !branch
+      ) {
         throw new Error("Select your branch.");
       }
 
       if (role === "faculty_coordinator") {
         if (!assignments.length) {
-          throw new Error("Add at least one assignment.");
+          throw new Error(
+            "Add at least one assignment."
+          );
         }
 
         for (let i = 0; i < assignments.length; i++) {
           const a = assignments[i];
 
-          if (branches.length > 0 && !a.branch) {
-            throw new Error(`Select a branch in Assignment ${i + 1}.`);
-          }
-
-          if (!a.year) {
-            throw new Error(`Select a year in Assignment ${i + 1}.`);
-          }
-
-          if (!a.semester) {
-            throw new Error(`Select a semester in Assignment ${i + 1}.`);
-          }
-
-          const availableSections = sectionsFor(a);
-
-          if (
-            availableSections.length > 0 &&
-            a.sections.length === 0
-          ) {
+          if (!a.years.length) {
             throw new Error(
-              `Select at least one section in Assignment ${i + 1}.`
+              `Select year for Assignment ${i + 1}.`
             );
           }
 
-          if (
-            a.sections.some(
-              (sectionName) =>
-                !availableSections.includes(sectionName)
-            )
-          ) {
+          if (branches.length > 0 && !a.branch) {
             throw new Error(
-              `Invalid section selected in Assignment ${i + 1}. Please select again.`
+              `Select branch for Assignment ${i + 1}.`
+            );
+          }
+
+          if (!a.sections.length) {
+            throw new Error(
+              `Select at least one section for Assignment ${i + 1}.`
             );
           }
         }
       }
 
-      const credential = await createUserWithEmailAndPassword(
-        auth,
-        email.trim().toLowerCase(),
-        password
-      );
+      const credential =
+        await createUserWithEmailAndPassword(
+          auth,
+          email.trim().toLowerCase(),
+          password
+        );
 
       newUser = credential.user;
 
@@ -231,16 +241,6 @@ export default function RegisterPage() {
       });
 
       const idToken = await credential.user.getIdToken(true);
-
-      const savedAssignments =
-        role === "faculty_coordinator"
-          ? assignments.map((a) => ({
-              branch: a.branch,
-              year: a.year,
-              semester: a.semester,
-              sections: a.sections,
-            }))
-          : [];
 
       const response = await fetch("/api/hod/register", {
         method: "POST",
@@ -255,7 +255,18 @@ export default function RegisterPage() {
           college,
           course,
           branch,
-          assignments: savedAssignments,
+
+          assignments:
+            role === "faculty_coordinator"
+              ? assignments.flatMap((a) =>
+                  a.years.map((year) => ({
+                    branch: a.branch,
+                    year,
+                    semester: a.semester,
+                    sections: a.sections,
+                  }))
+                )
+              : assignments,
         }),
       });
 
@@ -263,7 +274,8 @@ export default function RegisterPage() {
 
       if (!response.ok) {
         throw new Error(
-          result.error || "Registration could not be completed."
+          result.error ||
+            "Registration could not be completed."
         );
       }
 
@@ -273,10 +285,10 @@ export default function RegisterPage() {
         role === "principal"
           ? "/principal"
           : role === "faculty_coordinator"
-          ? "/faculty-coordinator"
-          : role === "other"
-          ? "/other"
-          : "/hod";
+            ? "/faculty-coordinator"
+            : role === "other"
+              ? "/other"
+              : "/hod";
 
       router.replace(destination);
     } catch (err: any) {
@@ -284,12 +296,13 @@ export default function RegisterPage() {
         try {
           await deleteUser(newUser);
         } catch {
-          // Keep the original registration error visible.
+          // Keep the original error visible.
         }
       }
 
       setMessage(
-        err?.message || "Could not complete registration."
+        err?.message ||
+          "Could not complete registration."
       );
     } finally {
       setBusy(false);
@@ -308,7 +321,7 @@ export default function RegisterPage() {
         <h1>Create your account</h1>
 
         <p className="muted">
-          Select your role and enter your academic details.
+          Select your role and enter your approved academic details.
         </p>
 
         <form onSubmit={submit}>
@@ -383,9 +396,10 @@ export default function RegisterPage() {
                 }}
               >
                 <option value="">Select college</option>
-                {colleges.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
+
+                {colleges.map((x) => (
+                  <option key={x} value={x}>
+                    {x}
                   </option>
                 ))}
               </select>
@@ -394,58 +408,66 @@ export default function RegisterPage() {
 
           {(role === "hod" ||
             role === "faculty_coordinator") && (
-            <div className="formGrid">
-              <label>
-                Course
-                <select
-                  required
-                  disabled={!college}
-                  value={course}
-                  onChange={(e) => {
-                    setCourse(e.target.value);
-                    setBranch("");
-                    setAssignments([blankAssignment()]);
-                  }}
-                >
-                  <option value="">Select course</option>
-                  {courses.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {role === "hod" && (
+            <>
+              <div className="formGrid">
                 <label>
-                  Branch
+                  Course
+
                   <select
-                    required={branches.length > 0}
-                    disabled={!course || !branches.length}
-                    value={branch}
-                    onChange={(e) => setBranch(e.target.value)}
+                    required
+                    value={course}
+                    disabled={!college}
+                    onChange={(e) => {
+                      setCourse(e.target.value);
+                      setBranch("");
+                      setAssignments([blankAssignment()]);
+                    }}
                   >
-                    <option value="">
-                      {branches.length
-                        ? "Select branch"
-                        : "No branch selection"}
-                    </option>
-                    {branches.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
+                    <option value="">Select course</option>
+
+                    {courses.map((x) => (
+                      <option key={x} value={x}>
+                        {x}
                       </option>
                     ))}
                   </select>
                 </label>
-              )}
-            </div>
-          )}
 
-          {role === "hod" && (
-            <p className="small">
-              HOD access covers academic records under the selected
-              college, course and branch.
-            </p>
+                {role === "hod" && (
+                  <label>
+                    Branch
+
+                    <select
+                      required={branches.length > 0}
+                      disabled={!course || !branches.length}
+                      value={branch}
+                      onChange={(e) =>
+                        setBranch(e.target.value)
+                      }
+                    >
+                      <option value="">
+                        {branches.length
+                          ? "Select branch"
+                          : "Automatic"}
+                      </option>
+
+                      {branches.map((x) => (
+                        <option key={x} value={x}>
+                          {x}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              {role === "hod" && (
+                <p className="small">
+                  HOD access covers all academic combinations
+                  under the selected branch.
+                </p>
+              )}
+            </>
           )}
 
           {role === "faculty_coordinator" && (
@@ -453,9 +475,10 @@ export default function RegisterPage() {
               <div className="sectionHeading">
                 <div>
                   <h2>Coordinator assignments</h2>
+
                   <p className="muted">
-                    Select a branch, year, semester and one or more
-                    available sections.
+                    Choose one year, one semester and multiple
+                    sections for each branch.
                   </p>
                 </div>
 
@@ -463,8 +486,8 @@ export default function RegisterPage() {
                   type="button"
                   className="btn secondary"
                   onClick={() =>
-                    setAssignments((old) => [
-                      ...old,
+                    setAssignments((a) => [
+                      ...a,
                       blankAssignment(),
                     ])
                   }
@@ -473,15 +496,17 @@ export default function RegisterPage() {
                 </button>
               </div>
 
-              {assignments.map((a, index) => {
-                const years = yearsFor(a);
-                const semesters = semestersFor(a);
-                const sections = sectionsFor(a);
+              {assignments.map((a, i) => {
+                const yrs = yearsFor(a);
+                const sems = semestersFor(a);
+                const secs = sectionsFor(a);
 
                 return (
-                  <div className="assignment" key={index}>
+                  <div className="assignment" key={i}>
                     <div className="assignmentTop">
-                      <strong>Assignment {index + 1}</strong>
+                      <strong>
+                        Assignment {i + 1}
+                      </strong>
 
                       {assignments.length > 1 && (
                         <button
@@ -489,7 +514,7 @@ export default function RegisterPage() {
                           className="textButton"
                           onClick={() =>
                             setAssignments((old) =>
-                              old.filter((_, i) => i !== index)
+                              old.filter((_, n) => n !== i)
                             )
                           }
                         >
@@ -501,28 +526,26 @@ export default function RegisterPage() {
                     <div className="formGrid three">
                       <label>
                         Branch
+
                         <select
                           required={branches.length > 0}
                           value={a.branch}
-                          disabled={!course}
                           onChange={(e) =>
-                            patchAssignment(index, {
+                            patchAssignment(i, {
                               branch: e.target.value,
-                              year: "",
+                              years: [],
                               semester: "",
                               sections: [],
                             })
                           }
                         >
                           <option value="">
-                            {branches.length
-                              ? "Select branch"
-                              : "No branch"}
+                            Select branch
                           </option>
 
-                          {branches.map((item) => (
-                            <option key={item} value={item}>
-                              {item}
+                          {branches.map((x) => (
+                            <option key={x} value={x}>
+                              {x}
                             </option>
                           ))}
                         </select>
@@ -530,22 +553,25 @@ export default function RegisterPage() {
 
                       <label>
                         Year
+
                         <select
                           required
-                          disabled={!course || (branches.length > 0 && !a.branch)}
-                          value={a.year}
+                          value={a.years[0] || ""}
                           onChange={(e) =>
-                            patchAssignment(index, {
-                              year: e.target.value,
+                            patchAssignment(i, {
+                              years: e.target.value
+                                ? [e.target.value]
+                                : [],
                               semester: "",
                               sections: [],
                             })
                           }
                         >
                           <option value="">Select year</option>
-                          {years.map((item) => (
-                            <option key={item} value={item}>
-                              {item}
+
+                          {yrs.map((x) => (
+                            <option key={x} value={x}>
+                              {x}
                             </option>
                           ))}
                         </select>
@@ -553,66 +579,66 @@ export default function RegisterPage() {
 
                       <label>
                         Semester
+
                         <select
-                          required
-                          disabled={!a.year || !semesters.length}
+                          disabled={
+                            !a.years.length ||
+                            !sems.length
+                          }
                           value={a.semester}
                           onChange={(e) =>
-                            patchAssignment(index, {
+                            patchAssignment(i, {
                               semester: e.target.value,
                               sections: [],
                             })
                           }
                         >
-                          <option value="">Select semester</option>
-                          {semesters.map((item) => (
-                            <option key={item} value={item}>
-                              {item}
+                          <option value="">
+                            All / Select semester
+                          </option>
+
+                          {sems.map((x) => (
+                            <option key={x} value={x}>
+                              {x}
                             </option>
                           ))}
                         </select>
                       </label>
                     </div>
 
-                    {a.year && a.semester && (
-                      <div className="sectionOptions">
-                        <label>Available sections</label>
+                    <label className="sectionLabel">
+                      Sections (Select multiple)
+                    </label>
 
-                        {sections.length > 0 ? (
-                          <div className="checks">
-                            {sections.map((sectionName) => (
-                              <label
-                                className="check"
-                                key={sectionName}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={a.sections.includes(
-                                    sectionName
-                                  )}
-                                  onChange={(e) =>
-                                    toggleSection(
-                                      index,
-                                      sectionName,
-                                      e.target.checked
-                                    )
-                                  }
-                                />
-                                <span>{sectionName}</span>
-                              </label>
-                            ))}
-                          </div>
-                        ) : (
-                          <p className="small muted">
-                            No sections are configured for this
-                            college, course, branch, year and semester.
-                            This assignment will cover records for
-                            this combination without a section
-                            restriction.
-                          </p>
-                        )}
-                      </div>
-                    )}
+                    <div className="checks">
+                      {secs.map((s) => (
+                        <label
+                          className="check"
+                          key={s}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={a.sections.includes(s)}
+                            onChange={(e) =>
+                              toggleSection(
+                                i,
+                                s,
+                                e.target.checked
+                              )
+                            }
+                          />
+
+                          <span>Section {s}</span>
+                        </label>
+                      ))}
+                    </div>
+
+                    <p className="small">
+                      Selected sections:{" "}
+                      {a.sections.length
+                        ? a.sections.join(", ")
+                        : "None selected"}
+                    </p>
                   </div>
                 );
               })}
@@ -628,7 +654,9 @@ export default function RegisterPage() {
           </button>
         </form>
 
-        {message && <p className="error">{message}</p>}
+        {message && (
+          <p className="error">{message}</p>
+        )}
 
         <p className="small centerText">
           Already registered? <a href="/">Login here</a>
