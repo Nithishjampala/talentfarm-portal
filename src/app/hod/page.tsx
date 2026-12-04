@@ -8,8 +8,7 @@ import ReportsAnalyticsPanel from "@/components/ReportsAnalyticsPanel";
 
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, signOut } from "firebase/auth";
-import { auth, db } from "@/lib/firebase";
-import { get, ref } from "firebase/database";
+import { auth } from "@/lib/firebase";
 import { useRouter } from "next/navigation";
 
 // Detect scientific notation roll numbers
@@ -46,70 +45,19 @@ export default function FacultyDashboard() {
             return;
           }
 
-          const p = await get(ref(db, `users/${u.uid}`));
-
-          if (!p.exists()) {
-            setError("Profile not found.");
-            return;
+          const profileResponse = await fetch("/api/admin/unique-students", {
+            headers: { Authorization: `Bearer ${await u.getIdToken()}` },
+            cache: "no-store",
+          });
+          const directoryData = await profileResponse.json();
+          if (!profileResponse.ok) {
+            throw new Error(directoryData.error || "Unable to load report-based student records.");
           }
-
-          const data = p.val();
-          setProfile(data);
-
-          const keys = Object.keys(token.claims.mappingKeys || {});
-
-          const results = await Promise.all(
-            keys.map((k) => get(ref(db, `students/${k}`)))
-          );
-
-          const all = results.flatMap((s) =>
-            s.exists() ? Object.values(s.val()) : []
-          );
-
-          const uniqueRows = new Map<string, any>();
-
-          all.forEach((s: any) =>
-            uniqueRows.set(
-              String(
-                s.recordId ||
-                  `${s.rollNo}-${s.name}-${s.branch}-${s.section}`
-              ),
-              s
-            )
-          );
-
-          // Hide scientific notation roll numbers.
-          // Original Firebase records are not deleted.
-          let visible = [...uniqueRows.values()].filter(
-            (student: any) =>
-              !isScientificRollNumber(student.rollNo)
-          );
-
-          // Faculty Coordinator mapping restriction
-          if (role === "faculty_coordinator") {
-            const allowed = new Set(keys);
-
-            visible = visible.filter((s: any) =>
-              allowed.has(
-                [
-                  s.college,
-                  s.course,
-                  s.branch,
-                  s.year,
-                  s.semester,
-                  s.section,
-                ]
-                  .map((x: any) =>
-                    encodeURIComponent(
-                      String(x || "").trim()
-                    ).replace(/\./g, "%2E")
-                  )
-                  .join("~")
-              )
-            );
-          }
-
-          setStudents(visible);
+          setProfile(directoryData.profile || { role, name: u.displayName || "", email: u.email || "" });
+          const rows = Array.isArray(directoryData.students) ? directoryData.students : [];
+          setStudents(rows.filter((student: any) =>
+            !isScientificRollNumber(student.rollNo)
+          ));
         } catch (e: any) {
           setError(
             e.message || "Unable to load assigned records."

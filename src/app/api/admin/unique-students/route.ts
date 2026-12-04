@@ -21,11 +21,22 @@ type StudentRecord = {
   reports: string[];
 };
 
+const STUDENT_FIELDS = [
+  "name",
+  "email",
+  "rollNo",
+  "college",
+  "course",
+  "branch",
+  "year",
+  "semester",
+  "section",
+] as const;
+
+type StudentField = (typeof STUDENT_FIELDS)[number];
+
 function keyFor(identity: string) {
-  return Buffer.from(
-    identity.trim().toLowerCase(),
-    "utf8"
-  ).toString("base64url");
+  return Buffer.from(identity.trim().toLowerCase(), "utf8").toString("base64url");
 }
 
 async function verify(req: NextRequest, write = false) {
@@ -35,10 +46,7 @@ async function verify(req: NextRequest, write = false) {
     throw new Error("Unauthorized");
   }
 
-  const decoded = await adminAuth().verifyIdToken(
-    header.slice(7).trim()
-  );
-
+  const decoded = await adminAuth().verifyIdToken(header.slice(7).trim());
   const role = String(decoded.role || "");
 
   if (
@@ -60,7 +68,7 @@ async function verify(req: NextRequest, write = false) {
   return decoded;
 }
 
-function identity(student: any) {
+function identity(student: Partial<StudentRecord>) {
   const email = String(student.email || "").trim().toLowerCase();
   const roll = String(student.rollNo || "").trim().toLowerCase();
 
@@ -71,24 +79,18 @@ function identity(student: any) {
   return email || `roll:${roll}`;
 }
 
-function clean(input: any) {
-  const fields = [
-    "name",
-    "email",
-    "rollNo",
-    "college",
-    "course",
-    "branch",
-    "year",
-    "semester",
-    "section",
-  ];
-
-  const result: Record<string, string> = {};
-
-  for (const field of fields) {
-    result[field] = String(input?.[field] ?? "").trim();
-  }
+function clean(input: any): Omit<StudentRecord, "key" | "reports"> {
+  const result: Record<StudentField, string> = {
+    name: String(input?.name ?? "").trim(),
+    email: String(input?.email ?? "").trim(),
+    rollNo: String(input?.rollNo ?? "").trim(),
+    college: String(input?.college ?? "").trim(),
+    course: String(input?.course ?? "").trim(),
+    branch: String(input?.branch ?? "").trim(),
+    year: String(input?.year ?? "").trim(),
+    semester: String(input?.semester ?? "").trim(),
+    section: String(input?.section ?? "").trim(),
+  };
 
   if (!result.name || !result.college) {
     throw new Error("Name and College are required.");
@@ -109,9 +111,7 @@ function field(row: Record<string, any>, aliases: string[]) {
   );
 
   const found = Object.keys(row).find((key) =>
-    wanted.includes(
-      key.toLowerCase().replace(/[^a-z0-9]/g, "")
-    )
+    wanted.includes(key.toLowerCase().replace(/[^a-z0-9]/g, ""))
   );
 
   return found ? String(row[found] ?? "").trim() : "";
@@ -120,7 +120,7 @@ function field(row: Record<string, any>, aliases: string[]) {
 function reportStudent(
   row: Record<string, any>,
   report: string
-) {
+): Omit<StudentRecord, "key"> {
   return {
     name: field(row, ["Student", "Participant", "Name"]),
     email: field(row, ["Email", "Learner Email"]),
@@ -135,20 +135,18 @@ function reportStudent(
   };
 }
 
-function matchesAssignment(student: any, assignment: any) {
-  const coreMatches = ["branch", "year", "semester"].every(
-    (key) => {
-      const expected = normalize(assignment?.[key]);
+function matchesAssignment(student: StudentRecord, assignment: any) {
+  const coreMatches = ["branch", "year", "semester"].every((key) => {
+    const expected = normalize(assignment?.[key]);
 
-      return (
-        !expected ||
-        normalize(student[key]) === expected
-      );
-    }
-  );
+    return !expected || normalize(student[key as "branch" | "year" | "semester"]) === expected;
+  });
 
-  if (!coreMatches) return false;
+  if (!coreMatches) {
+    return false;
+  }
 
+  // Faculty Coordinator assignments can contain multiple sections.
   const selectedSections = Array.isArray(assignment?.sections)
     ? assignment.sections
         .map((section: unknown) => normalize(section))
@@ -168,17 +166,17 @@ export async function GET(req: NextRequest) {
     const decoded = await verify(req, false);
     const db = adminDb();
 
-    const [reportsSnap, directorySnap, profileSnap] =
-      await Promise.all([
-        db.ref("reports").get(),
-        db.ref(ROOT).get(),
-        db.ref(`users/${decoded.uid}`).get(),
-      ]);
+    const [reportsSnap, directorySnap, profileSnap] = await Promise.all([
+      db.ref("reports").get(),
+      db.ref(ROOT).get(),
+      db.ref(`users/${decoded.uid}`).get(),
+    ]);
 
     const role = String(decoded.role || "");
     const profile = profileSnap.val() || {};
     const reportsTree = reportsSnap.val() || {};
 
+    // Store each unique student using email first, then Roll No.
     const merged = new Map<string, StudentRecord>();
 
     const reportLabels: Record<string, string> = {
@@ -188,9 +186,10 @@ export async function GET(req: NextRequest) {
       live_feedback: "Live Session Feedback",
     };
 
-    for (const [reportType, records] of Object.entries(
-      reportsTree
-    ) as [string, any][]) {
+    for (const [reportType, records] of Object.entries(reportsTree) as [
+      string,
+      any,
+    ][]) {
       const label = reportLabels[reportType];
 
       if (!label || !records || typeof records !== "object") {
@@ -198,20 +197,22 @@ export async function GET(req: NextRequest) {
       }
 
       for (const [, raw] of Object.entries(records) as [string, any][]) {
-        if (!raw || typeof raw !== "object") continue;
+        if (!raw || typeof raw !== "object") {
+          continue;
+        }
 
         const row = reportStudent(raw, label);
-
         const email = normalize(row.email);
         const roll = normalize(row.rollNo);
+
         const studentIdentity =
           email || (roll ? `roll:${roll}` : "");
 
-        if (!studentIdentity) continue;
+        if (!studentIdentity) {
+          continue;
+        }
 
-        const existing: StudentRecord = merged.get(
-          studentIdentity
-        ) || {
+        const existing: StudentRecord = merged.get(studentIdentity) || {
           key: studentIdentity,
           name: "",
           email: "",
@@ -225,16 +226,10 @@ export async function GET(req: NextRequest) {
           reports: [],
         };
 
-        // Explicit assignments fix the TypeScript indexing error.
-        existing.name ||= row.name;
-        existing.email ||= row.email;
-        existing.rollNo ||= row.rollNo;
-        existing.college ||= row.college;
-        existing.course ||= row.course;
-        existing.branch ||= row.branch;
-        existing.year ||= row.year;
-        existing.semester ||= row.semester;
-        existing.section ||= row.section;
+        // Fill missing student details from other uploaded reports.
+        for (const key of STUDENT_FIELDS) {
+          existing[key] ||= row[key];
+        }
 
         if (!existing.reports.includes(label)) {
           existing.reports.push(label);
@@ -244,22 +239,26 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // Apply manually added or updated student records.
     const directory = directorySnap.val() || {};
     const overrides = directory.overrides || {};
 
     for (const value of Object.values(overrides) as any[]) {
-      if (!value) continue;
+      if (!value) {
+        continue;
+      }
 
       const email = normalize(value.email);
       const roll = normalize(value.rollNo);
-      const studentIdentity =
-        email || (roll ? `roll:${roll}` : "");
+      const studentIdentity = email || (roll ? `roll:${roll}` : "");
 
-      if (!studentIdentity) continue;
+      if (!studentIdentity) {
+        continue;
+      }
 
       const existing = merged.get(studentIdentity);
 
-      const manualStudent: StudentRecord = {
+      const updatedStudent: StudentRecord = {
         key: studentIdentity,
         name: String(value.name || existing?.name || ""),
         email: String(value.email || existing?.email || ""),
@@ -270,25 +269,27 @@ export async function GET(req: NextRequest) {
         year: String(value.year || existing?.year || ""),
         semester: String(value.semester || existing?.semester || ""),
         section: String(value.section || existing?.section || ""),
-        reports: existing?.reports?.length
-          ? existing.reports
-          : ["Manually Added"],
+        reports:
+          existing?.reports?.length
+            ? existing.reports
+            : ["Manually Added"],
       };
 
-      merged.set(studentIdentity, manualStudent);
+      merged.set(studentIdentity, updatedStudent);
     }
 
+    // Exclude records hidden by Admin.
     const hidden = new Set(
       Object.values(directory.hidden || {})
         .filter((value): value is string => typeof value === "string")
         .map(normalize)
     );
 
-    let students = Array.from(merged.values()).filter(
+    let students: StudentRecord[] = [...merged.values()].filter(
       (student) => !hidden.has(normalize(student.key))
     );
 
-    // College-level access restriction.
+    // Principal, HOD and Faculty Coordinator college restrictions.
     if (
       role === "principal" ||
       role === "hod" ||
@@ -298,23 +299,21 @@ export async function GET(req: NextRequest) {
 
       students = students.filter(
         (student) =>
-          college &&
-          normalize(student.college) === college
+          college && normalize(student.college) === college
       );
     }
 
-    // HOD branch restriction.
+    // HOD can view only their assigned branch.
     if (role === "hod") {
       const branch = normalize(profile.branch);
 
       students = students.filter(
         (student) =>
-          branch &&
-          normalize(student.branch) === branch
+          branch && normalize(student.branch) === branch
       );
     }
 
-    // Faculty Coordinator assignment restriction.
+    // Faculty Coordinator can view only assigned combinations.
     if (role === "faculty_coordinator") {
       const assignments = Array.isArray(profile.assignments)
         ? profile.assignments
@@ -334,6 +333,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       students,
       count: students.length,
+      profile: {
+        name: String(profile.name || ""),
+        email: String(profile.email || ""),
+        college: String(profile.college || ""),
+        course: String(profile.course || ""),
+        branch: String(profile.branch || ""),
+        role,
+        assignments: Array.isArray(profile.assignments)
+          ? profile.assignments
+          : [],
+      },
     });
   } catch (e: any) {
     const message =
@@ -346,10 +356,7 @@ export async function GET(req: NextRequest) {
           ? 403
           : 500;
 
-    return NextResponse.json(
-      { error: message },
-      { status }
-    );
+    return NextResponse.json({ error: message }, { status });
   }
 }
 
@@ -360,19 +367,13 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const db = adminDb().ref(ROOT);
 
-    if (
-      body.action === "create" ||
-      body.action === "update"
-    ) {
+    if (body.action === "create" || body.action === "update") {
       const student = clean(body.student);
-
       const newIdentity = identity(student);
       const newKey = keyFor(newIdentity);
 
       const oldIdentity = String(body.oldKey || "");
-      const oldEncoded = oldIdentity
-        ? keyFor(oldIdentity)
-        : "";
+      const oldEncoded = oldIdentity ? keyFor(oldIdentity) : "";
 
       const updates: Record<string, any> = {};
 
@@ -420,8 +421,7 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   } catch (e: any) {
-    const message =
-      e?.message || "Student operation failed.";
+    const message = e?.message || "Student operation failed.";
 
     const status =
       message === "Unauthorized"
@@ -430,9 +430,6 @@ export async function POST(req: NextRequest) {
           ? 403
           : 400;
 
-    return NextResponse.json(
-      { error: message },
-      { status }
-    );
+    return NextResponse.json({ error: message }, { status });
   }
 }

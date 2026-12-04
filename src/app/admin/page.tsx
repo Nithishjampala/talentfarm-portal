@@ -127,32 +127,35 @@ export default function Admin() {
   }, [router]);
 
   async function load() {
-    const [s, u] = await Promise.all([
-      get(ref(db, "students")),
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error("Please login again.");
+
+    const [usersSnapshot, token] = await Promise.all([
       get(ref(db, "users")),
+      currentUser.getIdToken(),
     ]);
 
-    const tree = s.val() || {};
-    const users = u.val() || {};
+    const directoryResponse = await fetch("/api/admin/unique-students", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const directoryData = await directoryResponse.json();
+    if (!directoryResponse.ok) {
+      throw new Error(directoryData.error || "Unable to load report-based student directory.");
+    }
 
-    const list: Student[] = [];
-
-    Object.values(tree).forEach((group: any) =>
-      Object.values(group || {}).forEach((item: any) =>
-        list.push({
-          ...emptyStudent(),
-          ...item,
-        } as Student)
-      )
-    );
+    const users = usersSnapshot.val() || {};
+    const list: Student[] = (Array.isArray(directoryData.students) ? directoryData.students : [])
+      .map((item: any) => ({
+        ...emptyStudent(),
+        ...item,
+        recordId: String(item.key || item.recordId || ""),
+      } as Student));
 
     setStudents(list);
-
     setStaff(
       Object.values(users).filter((x: any) =>
-        ["hod", "faculty_coordinator", "other", "principal"].includes(
-          x?.role
-        )
+        ["hod", "faculty_coordinator", "other", "principal"].includes(x?.role)
       )
     );
   }
