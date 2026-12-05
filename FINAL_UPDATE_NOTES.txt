@@ -1,0 +1,19 @@
+TalentFarm Student Directory update
+
+Visible label:
+- "Unique Student Directory" changed to "Student Directory"
+- "Unique students" count changed to "Students"
+- Principal dashboard student stat label is "Students"
+- Principal dashboard includes "Total HODs"
+
+Directory source:
+- Attendance, Quiz Details, Problem Statement Submissions, Live Session Feedback reports.
+- Email is primary identity; Roll No. fallback only when email is absent.
+- Admin CRUD uses Firebase Admin SDK endpoint /api/admin/unique-students.
+- Delete hides a student from this directory and preserves uploaded report rows.
+
+Important:
+- Principal HOD count depends on /api/principal/data returning staff records with role "hod".
+- HOD/faculty branch filtering cannot be verified for Problem Statement Submissions if the uploaded report has no Branch column.
+- This archive is source code only. Configure .env.local and Firebase rules before running.
+- npm build/live Firebase behavior have not been verified in this environment.

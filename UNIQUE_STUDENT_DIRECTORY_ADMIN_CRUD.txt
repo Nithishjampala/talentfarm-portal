@@ -1,0 +1,13 @@
+Unique Student Directory Admin controls
+
+- Admin role only sees Add, Edit and Delete controls.
+- Management, Principal, HOD and Faculty Coordinator are view-only.
+- Report rows are merged from the four uploaded report types.
+- Manual additions/edits are stored under Firebase Realtime Database:
+  uniqueStudentDirectory/overrides
+- Deleted rows are hidden via:
+  uniqueStudentDirectory/hidden
+- Original reports/{reportType} rows are never modified by these actions.
+- The master students node is not read or modified by the Unique Student Directory component/API.
+- The API checks Firebase custom claim role on every write.
+- For deployed Firebase rules, keep uniqueStudentDirectory server-only (deny client reads/writes); the API uses Firebase Admin.
