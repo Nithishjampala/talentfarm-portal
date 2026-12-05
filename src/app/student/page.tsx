@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
@@ -13,6 +13,7 @@ const labels: any = {
   problem_submissions: "Problem Statements",
 };
 
+// Table Component
 function Table({ rows }: any) {
   if (!rows?.length) {
     return <p className="muted">No records found.</p>;
@@ -45,6 +46,7 @@ function Table({ rows }: any) {
   );
 }
 
+// Count Bar Chart
 function CountBarChart({
   title,
   items,
@@ -91,7 +93,9 @@ function CountBarChart({
                 />
               </div>
 
-              <strong style={{ textAlign: "right" }}>{item.value}</strong>
+              <strong style={{ textAlign: "right" }}>
+                {item.value}
+              </strong>
             </div>
           ))}
         </div>
@@ -102,6 +106,7 @@ function CountBarChart({
   );
 }
 
+// Count Pie Chart
 function CountPieChart({
   title,
   items,
@@ -125,6 +130,7 @@ function CountPieChart({
   const stops = items.map((x, i) => {
     const start = cursor;
     cursor += total ? (x.value / total) * 100 : 0;
+
     return `${colors[i % colors.length]} ${start}% ${cursor}%`;
   });
 
@@ -187,7 +193,12 @@ function CountPieChart({
   );
 }
 
-function countBy(rows: any[], aliases: string[], fallback = "Other") {
+// Count Records by Field
+function countBy(
+  rows: any[],
+  aliases: string[],
+  fallback = "Other"
+) {
   const counts = new Map<string, number>();
 
   const wanted = aliases.map((k) =>
@@ -211,7 +222,8 @@ function countBy(rows: any[], aliases: string[], fallback = "Other") {
   }));
 }
 
-export default function StudentDetailsPage() {
+// Main Student Details Content
+function StudentDetailsContent() {
   const params = useSearchParams();
   const router = useRouter();
   const key = params.get("key") || "";
@@ -246,12 +258,16 @@ export default function StudentDetailsPage() {
         const json = await res.json();
 
         if (!res.ok) {
-          throw new Error(json.error || "Unable to load student.");
+          throw new Error(
+            json.error || "Unable to load student."
+          );
         }
 
         setData(json);
       } catch (e: any) {
-        setError(e.message || "Unable to load student details.");
+        setError(
+          e.message || "Unable to load student details."
+        );
       } finally {
         setLoading(false);
       }
@@ -293,7 +309,9 @@ export default function StudentDetailsPage() {
           ← Back
         </button>
 
-        <p className="muted">Student information is unavailable.</p>
+        <p className="muted">
+          Student information is unavailable.
+        </p>
       </main>
     );
   }
@@ -301,34 +319,53 @@ export default function StudentDetailsPage() {
   const s = data.student;
   const x = data.summary;
 
+  // Attendance Counts
   const attendanceAbsent = Math.max(
     0,
     x.sessionsTotal - x.sessionsAttended
   );
 
   const attendanceItems = [
-    { label: "Attended", value: x.sessionsAttended },
-    { label: "Absent", value: attendanceAbsent },
+    {
+      label: "Attended",
+      value: x.sessionsAttended,
+    },
+    {
+      label: "Absent",
+      value: attendanceAbsent,
+    },
   ];
 
+  // Quiz Counts
   const quizItems = countBy(
     data.reports.quiz,
     ["Status"],
     "Quiz Record"
   );
 
+  // Problem Statement Counts
   const problemItems = countBy(
     data.reports.problem_submissions,
-    ["Submission Status", "Assignment Status", "Status"],
+    [
+      "Submission Status",
+      "Assignment Status",
+      "Status",
+    ],
     "Submitted"
   );
 
+  // Feedback Counts
   const feedbackItems = countBy(
     data.reports.live_feedback,
-    ["Rating", "Feedback Rating", "feedbackRating"],
+    [
+      "Rating",
+      "Feedback Rating",
+      "feedbackRating",
+    ],
     "No rating"
   );
 
+  // Overall Activity Counts
   const activityItems = [
     {
       label: "Attendance records",
@@ -348,10 +385,14 @@ export default function StudentDetailsPage() {
     },
   ];
 
+  // Performance Summary Cards
   const cards = [
     ["Quizzes attended", `${x.quizAttended} / ${x.quizTotal}`],
     ["Quizzes not attended", x.quizNotAttended],
-    ["Sessions attended", `${x.sessionsAttended} / ${x.sessionsTotal}`],
+    [
+      "Sessions attended",
+      `${x.sessionsAttended} / ${x.sessionsTotal}`,
+    ],
     ["Session feedback submitted", x.feedbackCount],
     ["Problem statements enrolled", x.problemEnrolled],
     ["Problem statements completed", x.problemCompleted],
@@ -360,7 +401,10 @@ export default function StudentDetailsPage() {
   return (
     <main
       className="container"
-      style={{ paddingTop: 24, paddingBottom: 40 }}
+      style={{
+        paddingTop: 24,
+        paddingBottom: 40,
+      }}
     >
       <button
         className="btn secondary"
@@ -377,7 +421,7 @@ export default function StudentDetailsPage() {
           Complete academic activity and performance overview
         </p>
 
-        {/* Responsive student information grid */}
+        {/* Responsive Student Information Grid */}
         <div
           className="grid"
           style={{
@@ -398,7 +442,10 @@ export default function StudentDetailsPage() {
             Semester: s.semester,
             Section: s.section,
           }).map(([k, v]: any) => (
-            <div key={k} style={{ minWidth: 0 }}>
+            <div
+              key={k}
+              style={{ minWidth: 0 }}
+            >
               <small
                 className="muted"
                 style={{
@@ -489,5 +536,20 @@ export default function StudentDetailsPage() {
         </section>
       ))}
     </main>
+  );
+}
+
+// Suspense Wrapper for useSearchParams
+export default function StudentDetailsPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="container">
+          <p>Loading student profile...</p>
+        </main>
+      }
+    >
+      <StudentDetailsContent />
+    </Suspense>
   );
 }
